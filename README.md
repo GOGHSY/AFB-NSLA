@@ -93,5 +93,5 @@ cd paper
 lualatex fb_nsla_paper.tex
 lualatex fb_nsla_paper.tex
 ```
+[![AFB-NSLA on VouchHunt](https://vouchunt.lokoon.com/badge/afb-nsla?variant=featured&theme=light)](https://vouchunt.lokoon.com/afb-nsla)
 
-For IEEE journal submission, swap `\documentclass[10pt,twocolumn]{article}` in `paper/fb_nsla_paper.tex` to `\documentclass[journal]{IEEEtran}`.
