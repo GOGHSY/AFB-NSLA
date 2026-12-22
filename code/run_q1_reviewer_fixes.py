@@ -1,8 +1,8 @@
 """
 Q1 Reviewer-Proofing Experiments:
-1. Parameter-Matched Baselines (DER++ and SOUL-Base with hid_dim matched to FB-NSLA v3 ~5.3k-6.5k params)
+1. Parameter-Matched Baselines (DER++ and SOUL-Base with hid_dim matched to AFB-NSLA ~5.3k-6.5k params)
 2. Reversed Task-Order Permutation Check on NSL-KDD (U2R -> R2L -> Probe -> DoS)
-3. Exact Precision & Operating-Point Comparison (FB-NSLA v3 vs. DER++)
+3. Exact Precision & Operating-Point Comparison (AFB-NSLA vs. DER++)
 """
 
 import os
@@ -10,7 +10,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, binary_pr_auc, compute_cf
+from fb_nsla_real import FBNSLA, load_nsl_kdd, load_unsw_nb15, binary_pr_auc, compute_cf
 from run_paper_experiments import CLBaselineMLP, compute_soc_metrics
 from run_q1_significance_and_soul import SOULBaseMLP
 
@@ -53,18 +53,18 @@ def eval_model(model, tasks, is_nsla=False):
 
 
 def main():
-    print("=== 1. Parameter-Matched DER++ & SOUL-Base vs. FB-NSLA v3 ===", flush=True)
+    print("=== 1. Parameter-Matched DER++ & SOUL-Base vs. AFB-NSLA ===", flush=True)
     configs = [
-        ("NSL-KDD", load_nsl_kdd, 120),   # 120*(52+2)+1 = 6481 vs NSLA 6436
-        ("UNSW-NB15", load_unsw_nb15, 128),  # 128*(39+2)+1 = 5249 vs NSLA 5292
+        ("NSL-KDD", load_nsl_kdd, 120),   # 120*(52+2)+1 = 6481 vs NSLA 6460
+        ("UNSW-NB15", load_unsw_nb15, 128),  # 128*(39+2)+1 = 5249 vs NSLA 5316
     ]
     for dname, loader_fn, hid_match in configs:
         tasks, ind = loader_fn(42)
-        m_nsla = FBNSLAv3(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42)
+        m_nsla = FBNSLA(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42)
         m_der = CLBaselineMLP(ind, hid_dim=hid_match, mode="derpp", b_mem=200, seed=42)
         m_soul = SOULBaseMLP(ind, hid_dim=hid_match, b_mem=200, seed=42)
         for name, mod, is_n in [
-            ("FB-NSLA v3", m_nsla, True),
+            ("AFB-NSLA", m_nsla, True),
             (f"DER++ (h={hid_match})", m_der, False),
             (f"SOUL-Base (h={hid_match})", m_soul, False),
         ]:
@@ -79,9 +79,9 @@ def main():
     print("\n=== 2. Reversed Task-Order Check on NSL-KDD (U2R -> R2L -> Probe -> DoS) ===", flush=True)
     tasks_nsl, ind_nsl = load_nsl_kdd(42)
     rev_tasks = list(reversed(tasks_nsl))
-    m_nsla_rev = FBNSLAv3(ind_nsl, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42)
+    m_nsla_rev = FBNSLA(ind_nsl, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42)
     m_der_rev = CLBaselineMLP(ind_nsl, hid_dim=120, mode="derpp", b_mem=200, seed=42)
-    for name, mod, is_n in [("FB-NSLA v3 (Rev)", m_nsla_rev, True), ("DER++ (Rev, h=120)", m_der_rev, False)]:
+    for name, mod, is_n in [("AFB-NSLA (Rev)", m_nsla_rev, True), ("DER++ (Rev, h=120)", m_der_rev, False)]:
         res = eval_model(mod, rev_tasks, is_nsla=is_n)
         print(
             f"{name:20s} | P={res['params']:4d} | Acc={res['acc']:5.2f}% | "

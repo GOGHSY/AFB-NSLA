@@ -1,6 +1,6 @@
 """
 Complete Paper Experimental Suite:
-  1. Strong CL Baselines (LwF, GPM, DER++ with B=200) + FB-NSLA v3 across NSL-KDD, UNSW-NB15, CIC-IDS2017
+  1. Strong CL Baselines (LwF, GPM, DER++ with B=200) + AFB-NSLA across NSL-KDD, UNSW-NB15, CIC-IDS2017
      with Accuracy, Attack PR-AUC, Macro-F1, TPR, FPR, Mean CF, Max CF, and Inference Latency (us/flow).
   2. Sensitivity Ablation on tau_lock and p_lock (NSL-KDD & UNSW-NB15).
   3. T=8 Real-Traffic Rank-Recycling Stress Test on UNSW-NB15 (r_max=24, rank_alloc=6 -> 7*6=42 > 24).
@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, resolve_data_file, sigmoid, binary_pr_auc, compute_cf
+from fb_nsla_real import FBNSLA, load_nsl_kdd, load_unsw_nb15, resolve_data_file, sigmoid, binary_pr_auc, compute_cf
 from test_fb_nsla_cicids2017 import BaselineMLP, load_cicids2017_4day
 
 
@@ -186,7 +186,7 @@ def evaluate_suite(name, tasks, in_dim, r_max=24):
         ("LwF", CLBaselineMLP(in_dim, hid_dim=hid_base, mode="lwf", seed=42), False),
         ("GPM", CLBaselineMLP(in_dim, hid_dim=hid_base, mode="gpm", seed=42), False),
         ("DER++ (B=200)", CLBaselineMLP(in_dim, hid_dim=hid_base, mode="derpp", b_mem=200, seed=42), False),
-        ("FB-NSLA v3", FBNSLAv3(in_dim, hid_dim=64, r_max=r_max, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
+        ("AFB-NSLA", FBNSLA(in_dim, hid_dim=64, r_max=r_max, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
     ]
     print(f"=== {name} (T={T}, in_dim={in_dim}) ===", flush=True)
     for mname, model, is_nsla in models:
@@ -260,8 +260,8 @@ def run_8task_unsw_recycling(seed=42):
     print("=== 8-Task Real UNSW-NB15 Rank-Recycling Stress Test (r_max=24, rank_alloc=6 -> 7*6=42 > 24) ===")
     for mname, model, is_nsla in [
         ("DER++ (B=200)", CLBaselineMLP(X_all.shape[1], hid_dim=64, mode="derpp", b_mem=200, seed=42), False),
-        ("FB-NSLA v3 (r=6)", FBNSLAv3(X_all.shape[1], hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
-        ("FB-NSLA v3 (r=4)", FBNSLAv3(X_all.shape[1], hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
+        ("AFB-NSLA (r=6)", FBNSLA(X_all.shape[1], hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
+        ("AFB-NSLA (r=4)", FBNSLA(X_all.shape[1], hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
     ]:
         T = len(tasks)
         R = np.zeros((T, T))
@@ -287,7 +287,7 @@ def run_ablation():
     for tau, pl in [(0.82, 0.85), (0.88, 0.85), (0.92, 0.85), (0.88, None), (0.88, 0.80), (0.88, 0.90)]:
         for dname, tasks, ind in [("NSL-KDD", nsl_tasks, nsl_dim), ("UNSW-NB15", unsw_tasks, unsw_dim)]:
             T = len(tasks)
-            model = FBNSLAv3(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=tau, p_lock=pl, seed=42)
+            model = FBNSLA(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=tau, p_lock=pl, seed=42)
             R = np.zeros((T, T))
             for t in range(T):
                 X_tr, y_tr, _, _ = tasks[t]
@@ -315,7 +315,7 @@ def run_component_ablation():
         res = []
         for dname, tasks, ind in [("NSL-KDD", nsl_tasks, nsl_dim), ("UNSW-NB15", unsw_tasks, unsw_dim)]:
             T = len(tasks)
-            model = FBNSLAv3(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42, **kw)
+            model = FBNSLA(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42, **kw)
             R = np.zeros((T, T))
             for t in range(T):
                 X_tr, y_tr, _, _ = tasks[t]

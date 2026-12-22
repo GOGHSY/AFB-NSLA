@@ -1,6 +1,6 @@
 """
-FB-NSLA-Auto v2: Fully Autonomous Streaming Continual NIDS
-Improvements over v1:
+AFB-NSLA-Auto: Autonomous Fixed-Budget Streaming Continual NIDS
+Key Components:
   1. Benign-Safe Chronological Lock: Slice j>=1 only locks flows via cosine similarity
      when slice j also agrees (p_j >= 0.50), preventing noisy pseudo-exemplars from
      shadowing novel attacks in later stream stages (e.g., CIC-IDS2017 Friday DDoS).
@@ -16,12 +16,12 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, sigmoid, binary_pr_auc
+from fb_nsla_real import FBNSLA, load_nsl_kdd, load_unsw_nb15, sigmoid, binary_pr_auc
 from test_fb_nsla_cicids2017 import load_cicids2017_4day
 
 
-class FBNSLAAuto(FBNSLAv3):
-    """Autonomous streaming wrapper over FB-NSLA v3."""
+class FBNSLAAuto(FBNSLA):
+    """Autonomous streaming wrapper over AFB-NSLA."""
 
     def __init__(
         self,

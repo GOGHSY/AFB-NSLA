@@ -4,7 +4,7 @@ Real 4-Day Chronological CIC-IDS2017 Continual Learning Benchmark:
   Task 1: Thursday Morning (Web Attack: Brute Force, XSS, SQL Injection)
   Task 2: Friday Morning (Botnet ARES)
   Task 3: Friday Afternoon (DDoS LOIT)
-Compares Naive Fine-Tuning, Replay + EWC (B=200), and FB-NSLA v3 (Centered + Lock).
+Compares Naive Fine-Tuning, Replay + EWC (B=200), and AFB-NSLA (Centered + Lock).
 """
 
 import os
@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, resolve_data_file, sigmoid, binary_pr_auc, compute_cf
+from fb_nsla_real import FBNSLA, resolve_data_file, sigmoid, binary_pr_auc, compute_cf
 
 
 def load_cicids2017_4day(seed=42, max_per_day=120000):
@@ -183,7 +183,7 @@ def run_benchmark():
     configs = [
         ("Naive Fine-Tuning", BaselineMLP(in_dim, hid_dim=80, ewc_lambda=0.0, seed=42), False),
         ("Replay + EWC (B=200)", BaselineMLP(in_dim, hid_dim=80, b_mem=200, ewc_lambda=0.05, seed=42), False),
-        ("FB-NSLA v3 (Centered+Lock)", FBNSLAv3(in_dim, hid_dim=64, r_max=18, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
+        ("AFB-NSLA (Centered+Lock)", FBNSLA(in_dim, hid_dim=64, r_max=18, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42), True),
     ]
 
     for name, model, is_nsla in configs:

@@ -62,16 +62,16 @@ To resolve this trilemma, we propose \textbf{AFB-NSLA} (\emph{Autonomous Fixed-B
 
 \textbf{Replay and Orthogonal Projection:} GEM \cite{gem2017}, A-GEM \cite{agem2019}, iCaRL \cite{icarl2017}, and DER++ \cite{derpp2020} store past exemplars and logits in an episodic buffer to constrain gradient updates. GPM \cite{gpm2021} avoids full replay by extracting core gradient subspaces via SVD and projecting updates onto their orthogonal complement. AFB-NSLA extends GPM by isolating each task into a dedicated low-rank nonlinear residual slice with a per-slice head, preventing a shared head from overwriting rare-attack boundaries.
 
-\textbf{Parameter Isolation and Continual NIDS:} PNN \cite{pnn2016} achieves zero forgetting via unbounded lateral expansion, while PackNet \cite{packnet2018} isolates tasks via iterative pruning masks. Low-Rank Adaptation (LoRA) \cite{lora2022} and Orthogonal LoRA (O-LoRA) \cite{olora2023} learn orthogonal low-rank updates for transformer continual learning, but lack centered attack-subspace routing and chronological confidence locking for tabular NIDS streams. Recent continual NIDS frameworks address open-world drift and label scarcity from complementary angles: AOC-IDS \cite{aocids2024} pairs an autoencoder with Cluster Repelling Contrastive (CRC) loss and Gaussian pseudo-labeling for online adaptation; SOUL \cite{soul2024} combines GPM with buffer replay and confidence/cosine-memory auto-labeling to match supervised baselines using $\le 20\%$ labeled data (reducing annotation effort by $11$--$45\%$); SSF \cite{ssf2024} introduces statistical drift detection with strategic sample selection and forgetting to refresh its buffer; GARDIAN \cite{gardian2025} combines generative adversarial networks with reinforcement learning for automated continual NIDS; and Banerjee et al.\ \cite{iotcf2026} benchmark five CL strategies across 48 RPL-IoT domains, finding replay strongest overall and Synaptic Intelligence (SI) best for near-zero forgetting. Table~\ref{tab:lit_comp} positions AFB-NSLA~v3 against these works: unlike SOUL, SSF, AOC-IDS, and GPM, AFB-NSLA~v3 enforces algebraic null-space isolation on per-task nonlinear slices with centered attack-subspace routing and chronological locking under a strict $\le 8{,}000$-parameter cap.
+\textbf{Parameter Isolation and Continual NIDS:} PNN \cite{pnn2016} achieves zero forgetting via unbounded lateral expansion, while PackNet \cite{packnet2018} isolates tasks via iterative pruning masks. Low-Rank Adaptation (LoRA) \cite{lora2022} and Orthogonal LoRA (O-LoRA) \cite{olora2023} learn orthogonal low-rank updates for transformer continual learning, but lack centered attack-subspace routing and chronological confidence locking for tabular NIDS streams. Recent continual NIDS frameworks address open-world drift and label scarcity from complementary angles: AOC-IDS \cite{aocids2024} pairs an autoencoder with Cluster Repelling Contrastive (CRC) loss and Gaussian pseudo-labeling for online adaptation; SOUL \cite{soul2024} combines GPM with buffer replay and confidence/cosine-memory auto-labeling to match supervised baselines using $\le 20\%$ labeled data (reducing annotation effort by $11$--$45\%$); SSF \cite{ssf2024} introduces statistical drift detection with strategic sample selection and forgetting to refresh its buffer; GARDIAN \cite{gardian2025} combines generative adversarial networks with reinforcement learning for automated continual NIDS; and Banerjee et al.\ \cite{iotcf2026} benchmark five CL strategies across 48 RPL-IoT domains, finding replay strongest overall and Synaptic Intelligence (SI) best for near-zero forgetting. Table~\ref{tab:lit_comp} positions AFB-NSLA against these works: unlike SOUL, SSF, AOC-IDS, and GPM, AFB-NSLA enforces algebraic null-space isolation on per-task nonlinear slices with centered attack-subspace routing and chronological locking under a strict $\le 8{,}000$-parameter cap.
 
 \begin{table*}[!htbp]
 \centering
-\caption{Structural and Operational Comparison of AFB-NSLA v3 Against Continual Learning and NIDS Literature.}
+\caption{Structural and Operational Comparison of AFB-NSLA Against Continual Learning and NIDS Literature.}
 \label{tab:lit_comp}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llllll}
 \toprule
-\textbf{Work / Method} & \textbf{Core Mechanism} & \textbf{Fixed Size?} & \textbf{Null-Space Isolation?} & \textbf{Imbalance / Drift Handling} & \textbf{Primary Limitation vs.\ AFB-NSLA v3} \\
+\textbf{Work / Method} & \textbf{Core Mechanism} & \textbf{Fixed Size?} & \textbf{Null-Space Isolation?} & \textbf{Imbalance / Drift Handling} & \textbf{Primary Limitation vs.\ AFB-NSLA} \\
 \midrule
 EWC \cite{ewc2017} & Fisher weight penalty & Yes & No & None & High CF ($6.50$--$9.96$~pp) under shift w/ replay \\
 LwF \cite{lwf2017} & Logit distillation & Yes & No & None & Low attack recall on NSL/CIC ($10.82$--$25.73\%$) \\
@@ -83,7 +83,7 @@ SOUL \cite{soul2024} & GPM + replay + auto-label & Yes & Gradient-only & Confide
 SSF \cite{ssf2024} & Drift test + buffer refresh & Yes & No & Strategic sample drop & Discards old patterns rather than isolating them \\
 GARDIAN \cite{gardian2025} & GAN + RL continual NIDS & No (GAN+RL) & No & Generative / RL policy & High GAN/RL footprint; no $P_\perp$ guarantee \\
 Banerjee et al.\ \cite{iotcf2026} & Replay / SI benchmark & Yes & No & Domain replay (48 IoT) & No low-rank residual or routing isolation \\
-\textbf{AFB-NSLA v3 (Ours)} & \textbf{ReLU slices + SVD + lock} & \textbf{Yes ($\le 8$k)} & \textbf{Yes ($P_\perp$ + slice heads)} & \textbf{Focal + centered SVD + lock} & \textbf{Higher routing latency ($5.10$--$12.87~\mu$s/flow)} \\
+\textbf{AFB-NSLA (Ours)} & \textbf{ReLU slices + SVD + lock} & \textbf{Yes ($\le 8$k)} & \textbf{Yes ($P_\perp$ + slice heads)} & \textbf{Focal + centered SVD + lock} & \textbf{Higher routing latency ($5.10$--$12.87~\mu$s/flow)} \\
 \bottomrule
 \end{tabular}%
 }
@@ -113,7 +113,7 @@ Banerjee et al.\ \cite{iotcf2026} & Replay / SI benchmark & Yes & No & Domain re
 \draw[arr] (pool) -- (out);
 \draw[arr] (lock) -- node[right, font=\scriptsize] {locked to $j$} (out);
 \end{tikzpicture}
-\caption{AFB-NSLA v3 architecture. Task-0 weights $\theta_0$ remain permanently frozen; incoming flows matching prior attack exemplars ($\tau_{\text{lock}}=0.88$) or frozen task confidence ($p_j \ge 0.85$) lock chronologically to task $j$, while unclaimed flows route via centered attack-subspace energy ($\mathbf{x}-\boldsymbol{\mu}_{\text{ben}}$) to rank-capped null-space slices.}
+\caption{AFB-NSLA architecture. Task-0 weights $\theta_0$ remain permanently frozen; incoming flows matching prior attack exemplars ($\tau_{\text{lock}}=0.88$) or frozen task confidence ($p_j \ge 0.85$) lock chronologically to task $j$, while unclaimed flows route via centered attack-subspace energy ($\mathbf{x}-\boldsymbol{\mu}_{\text{ben}}$) to rank-capped null-space slices.}
 \label{fig:arch}
 \end{figure*}
 
@@ -154,7 +154,7 @@ Under heuristic chronological + centered-SVD routing with misrouting probability
 \end{proposition}
 
 \subsection{Centered Attack-Subspace Routing \& Chronological Lock}
-In real NIDS traffic, benign flows overlap across all tasks, which causes uncentered SVD subspaces to misroute rare later-task attacks (e.g., R2L or Fuzzers) into Task~0/1. AFB-NSLA~v3 resolves this in two stages:
+In real NIDS traffic, benign flows overlap across all tasks, which causes uncentered SVD subspaces to misroute rare later-task attacks (e.g., R2L or Fuzzers) into Task~0/1. AFB-NSLA resolves this in two stages:
 \begin{enumerate}
 \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \textbf{Chronological Lock:} Tasks $j = 0, \dots, T-1$ are checked in strict chronological order. A flow $\mathbf{x}$ is permanently locked to the earliest task $j$ satisfying $\max_{\mathbf{m} \in \mathcal{M}_j^{\text{atk}}} \cos(\mathbf{x}, \mathbf{m}) \ge \tau_{\text{lock}}$ ($0.88$) or frozen head confidence $\sigma(z_j(\mathbf{x})) \ge p_{\text{lock}}$ ($0.85$).
@@ -171,7 +171,7 @@ Training task $t$ over $N_t$ flows requires $\mathcal{O}(N_t (d_{\text{in}} d_{\
 
 \begin{table}[!htbp]
 \centering
-\caption{AFB-NSLA v3 Training and Inference Protocol.}
+\caption{AFB-NSLA Training and Inference Protocol.}
 \label{tab:algo}
 \begin{tabularx}{\linewidth}{lX}
 \toprule
@@ -188,7 +188,7 @@ Training task $t$ over $N_t$ flows requires $\mathcal{O}(N_t (d_{\text{in}} d_{\
 \end{table}
 
 \section{Experimental Setup}
-We evaluate AFB-NSLA~v3 against six continual learning baselines---Naive Fine-Tuning, Replay+EWC ($B_{\text{mem}}=200, \lambda=0.05$, accumulated empirical Fisher), LwF \cite{lwf2017}, GPM (two-layer input + hidden projection) \cite{gpm2021}, SOUL-Base (two-layer GPM + class-stratified $B_{\text{mem}}=200$ Replay) \cite{soul2024}, and DER++ (class-stratified $B_{\text{mem}}=200$) \cite{derpp2020}---all constrained below $8{,}000$ parameters with normalization statistics fit strictly on Task~0 training splits (zero future/test leakage):
+We evaluate AFB-NSLA against six continual learning baselines---Naive Fine-Tuning, Replay+EWC ($B_{\text{mem}}=200, \lambda=0.05$, accumulated empirical Fisher), LwF \cite{lwf2017}, GPM (two-layer input + hidden projection) \cite{gpm2021}, SOUL-Base (two-layer GPM + class-stratified $B_{\text{mem}}=200$ Replay) \cite{soul2024}, and DER++ (class-stratified $B_{\text{mem}}=200$) \cite{derpp2020}---all constrained below $8{,}000$ parameters with normalization statistics fit strictly on Task~0 training splits (zero future/test leakage):
 \begin{itemize}
 \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \textbf{NSL-KDD} \cite{nslkdd2009} (148,517 flows, 52 features): Official train/test splits partitioned into 4 chronological tasks: DoS $\to$ Probe $\to$ R2L $\to$ U2R.
@@ -212,7 +212,7 @@ NSL-KDD & LwF & 3,457 & 57.97 & \textbf{0.8080} & 43.53 & 10.82 & 0.80 & 25.42 p
 NSL-KDD & GPM & 3,457 & 59.04 & 0.6780 & 47.03 & 15.55 & 0.73 & 28.15 pp & 59.16 pp & 1.66 $\mu$s \\
 NSL-KDD & SOUL-Base ($B=200$) & 3,457 & 75.12 & 0.7183 & 63.39 & 39.62 & 2.72 & 7.35 pp & 8.61 pp & --- \\
 NSL-KDD & DER++ ($B=200$) & 3,457 & 78.71 & 0.7538 & 69.36 & 47.69 & 2.95 & 5.42 pp & 10.11 pp & 1.27 $\mu$s \\
-NSL-KDD & \textbf{AFB-NSLA v3} & 6,460 & \textbf{81.66} & 0.7709 & \textbf{75.42} & \textbf{60.69} & 3.67 & \textbf{0.15 pp} & \textbf{0.19 pp} & 8.30 $\mu$s \\
+NSL-KDD & \textbf{AFB-NSLA} & 6,460 & \textbf{81.66} & 0.7709 & \textbf{75.42} & \textbf{60.69} & 3.67 & \textbf{0.15 pp} & \textbf{0.19 pp} & 8.30 $\mu$s \\
 \midrule
 UNSW-NB15 & Naive FT & 2,625 & 77.46 & 0.9709 & 76.41 & 70.95 & 4.52 & 25.69 pp & 41.05 pp & 0.84 $\mu$s \\
 UNSW-NB15 & Replay+EWC & 2,625 & 89.35 & \textbf{0.9881} & 88.32 & 87.07 & 4.56 & 9.96 pp & 22.17 pp & 1.09 $\mu$s \\
@@ -220,7 +220,7 @@ UNSW-NB15 & LwF & 2,625 & 88.17 & 0.9864 & 86.81 & 86.17 & 5.51 & 10.56 pp & 17.
 UNSW-NB15 & GPM & 2,625 & 82.30 & 0.9779 & 80.84 & 77.14 & \textbf{4.05} & 19.32 pp & 24.48 pp & 0.83 $\mu$s \\
 UNSW-NB15 & SOUL-Base ($B=200$) & 2,625 & 89.86 & 0.9824 & 88.82 & 87.54 & 4.74 & 8.93 pp & 19.96 pp & --- \\
 UNSW-NB15 & DER++ ($B=200$) & 2,625 & 91.54 & 0.9853 & 90.51 & 90.97 & 6.61 & 4.77 pp & 11.89 pp & 0.87 $\mu$s \\
-UNSW-NB15 & \textbf{AFB-NSLA v3} & 5,316 & \textbf{91.83} & 0.9811 & \textbf{90.69} & \textbf{92.03} & 8.49 & \textbf{0.68 pp} & \textbf{1.49 pp} & 5.10 $\mu$s \\
+UNSW-NB15 & \textbf{AFB-NSLA} & 5,316 & \textbf{91.83} & 0.9811 & \textbf{90.69} & \textbf{92.03} & 8.49 & \textbf{0.68 pp} & \textbf{1.49 pp} & 5.10 $\mu$s \\
 \midrule
 CIC-IDS2017 & Naive FT & 6,401 & 98.55 & 0.3258 & 62.13 & 25.00 & 0.02 & 1.69 pp & 3.32 pp & 1.02 $\mu$s \\
 CIC-IDS2017 & Replay+EWC & 6,401 & \textbf{99.71} & 0.8154 & \textbf{91.69} & 80.14 & 0.08 & $-$0.34 pp & \textbf{0.03 pp} & 1.34 $\mu$s \\
@@ -228,7 +228,7 @@ CIC-IDS2017 & LwF & 6,401 & 98.55 & 0.4584 & 62.85 & 25.73 & \textbf{0.01} & 1.5
 CIC-IDS2017 & GPM & 6,401 & 95.92 & 0.2618 & 61.35 & 24.90 & 2.72 & 4.64 pp & 10.75 pp & 1.57 $\mu$s \\
 CIC-IDS2017 & SOUL-Base ($B=200$) & 6,401 & 86.89 & 0.3008 & 63.89 & 87.40 & 13.47 & 14.62 pp & 21.77 pp & --- \\
 CIC-IDS2017 & DER++ ($B=200$) & 6,401 & 98.81 & 0.7540 & 86.89 & \textbf{90.50} & 1.21 & 1.08 pp & 1.80 pp & 1.75 $\mu$s \\
-CIC-IDS2017 & \textbf{AFB-NSLA v3} & 7,890 & 99.48 & \textbf{0.9126} & 91.38 & 87.96 & 0.48 & \textbf{0.22 pp} & 0.59 pp & 12.87 $\mu$s \\
+CIC-IDS2017 & \textbf{AFB-NSLA} & 7,890 & 99.48 & \textbf{0.9126} & 91.38 & 87.96 & 0.48 & \textbf{0.22 pp} & 0.59 pp & 12.87 $\mu$s \\
 \bottomrule
 \end{tabular}%
 }
@@ -239,10 +239,10 @@ CIC-IDS2017 & \textbf{AFB-NSLA v3} & 7,890 & 99.48 & \textbf{0.9126} & 91.38 & 8
 \subsection{Comparison Against Continual Learning Baselines}
 Table~\ref{tab:main_results} summarizes performance across all three real benchmarks under fair, class-stratified replay and Task-0-only normalization. Standard GPM suffers severe forgetting on NSL-KDD ($28.15$~pp Mean CF, $15.55\%$ TPR) and UNSW-NB15 ($19.32$~pp Mean CF) because projecting gradients on a single shared MLP cannot prevent late-task class imbalance and bias drift from shifting shared decision boundaries. Adding $B=200$ stratified replay to GPM (SOUL-Base) recovers substantial accuracy ($75.12\%$ on NSL-KDD, $89.86\%$ on UNSW-NB15) but still suffers $7.35$~pp, $8.93$~pp, and $14.62$~pp Mean CF across the three benchmarks. Class-stratified DER++ ($B=200$) and Replay+EWC are the strongest baselines: Replay+EWC reaches $99.71\%$ accuracy on CIC-IDS2017 ($91.69\%$ Macro-F1, $-0.34$~pp CF), while DER++ reaches $91.54\%$ accuracy on UNSW-NB15 ($4.77$~pp Mean CF).
 
-In contrast, \textbf{AFB-NSLA~v3} (using centered attack-only null-space bases $U_{1:t-1}$, per-slice adapter bias, and full rank allocation $r_t=8$ on $R_{\max}=24$ for NSL/UNSW and $r_t=6$ on $R_{\max}=18$ for CIC-IDS2017) achieves the highest accuracy, highest Macro-F1, and highest Attack Recall on NSL-KDD ($81.66\%$ Acc, $75.42\%$ F1, $60.69\%$ TPR, $0.15$~pp Mean CF) and UNSW-NB15 ($91.83\%$ Acc, $90.69\%$ F1, $92.03\%$ TPR, $0.68$~pp Mean CF---$7.0\times$ lower than DER++), and the highest PR-AUC ($0.9126$, $+0.0972$ over Replay+EWC and $+0.1586$ over DER++) on CIC-IDS2017 ($99.48\%$ Acc, $0.22$~pp Mean CF).
+In contrast, \textbf{AFB-NSLA} (using centered attack-only null-space bases $U_{1:t-1}$, per-slice adapter bias, and full rank allocation $r_t=8$ on $R_{\max}=24$ for NSL/UNSW and $r_t=6$ on $R_{\max}=18$ for CIC-IDS2017) achieves the highest accuracy, highest Macro-F1, and highest Attack Recall on NSL-KDD ($81.66\%$ Acc, $75.42\%$ F1, $60.69\%$ TPR, $0.15$~pp Mean CF) and UNSW-NB15 ($91.83\%$ Acc, $90.69\%$ F1, $92.03\%$ TPR, $0.68$~pp Mean CF---$7.0\times$ lower than DER++), and the highest PR-AUC ($0.9126$, $+0.0972$ over Replay+EWC and $+0.1586$ over DER++) on CIC-IDS2017 ($99.48\%$ Acc, $0.22$~pp Mean CF).
 
 
-\textbf{Parameter-Matched Comparison \& Precision:} To verify that AFB-NSLA~v3's gains do not stem from parameter count differences in Table~\ref{tab:main_results}, Table~\ref{tab:param_matched} matches DER++ and SOUL-Base to AFB-NSLA~v3's parameter budget ($h=120$ on NSL-KDD, $6{,}481$ vs.\ $6{,}460$ params; $h=128$ on UNSW-NB15, $5{,}249$ vs.\ $5{,}316$ params). Even against wider baselines, AFB-NSLA~v3 leads parameter-matched DER++ on NSL-KDD across \emph{every} accuracy/SOC metric ($81.66\%$ vs.\ $80.82\%$ Acc, $75.42\%$ vs.\ $71.86\%$ F1, $84.23\%$ vs.\ $82.09\%$ Precision, $60.69\%$ vs.\ $52.57\%$ TPR) while cutting Mean CF by $5.6\times$ ($0.15$ vs.\ $0.84$~pp), and on UNSW-NB15 exceeds DER++ in Accuracy ($91.83\%$ vs.\ $91.81\%$) and TPR ($92.03\%$ vs.\ $91.83\%$) while cutting Mean CF by $6.5\times$ ($0.68$ vs.\ $4.39$~pp, Max CF $1.49$ vs.\ $11.36$~pp).
+\textbf{Parameter-Matched Comparison \& Precision:} To verify that AFB-NSLA's gains do not stem from parameter count differences in Table~\ref{tab:main_results}, Table~\ref{tab:param_matched} matches DER++ and SOUL-Base to AFB-NSLA's parameter budget ($h=120$ on NSL-KDD, $6{,}481$ vs.\ $6{,}460$ params; $h=128$ on UNSW-NB15, $5{,}249$ vs.\ $5{,}316$ params). Even against wider baselines, AFB-NSLA leads parameter-matched DER++ on NSL-KDD across \emph{every} accuracy/SOC metric ($81.66\%$ vs.\ $80.82\%$ Acc, $75.42\%$ vs.\ $71.86\%$ F1, $84.23\%$ vs.\ $82.09\%$ Precision, $60.69\%$ vs.\ $52.57\%$ TPR) while cutting Mean CF by $5.6\times$ ($0.15$ vs.\ $0.84$~pp), and on UNSW-NB15 exceeds DER++ in Accuracy ($91.83\%$ vs.\ $91.81\%$) and TPR ($92.03\%$ vs.\ $91.83\%$) while cutting Mean CF by $6.5\times$ ($0.68$ vs.\ $4.39$~pp, Max CF $1.49$ vs.\ $11.36$~pp).
 
 \begin{table}[!htbp]
 \centering
@@ -255,11 +255,11 @@ In contrast, \textbf{AFB-NSLA~v3} (using centered attack-only null-space bases $
 \midrule
 NSL-KDD & DER++ ($h=120$) & 6,481 & 80.82\% & 71.86\% & 82.09\% & 52.57\% & 0.84 pp \\
 NSL-KDD & SOUL-Base ($h=120$) & 6,481 & 74.37\% & 63.29\% & 78.02\% & 38.73\% & 8.64 pp \\
-NSL-KDD & \textbf{AFB-NSLA v3} & 6,460 & \textbf{81.66\%} & \textbf{75.42\%} & \textbf{84.23\%} & \textbf{60.69\%} & \textbf{0.15 pp} \\
+NSL-KDD & \textbf{AFB-NSLA} & 6,460 & \textbf{81.66\%} & \textbf{75.42\%} & \textbf{84.23\%} & \textbf{60.69\%} & \textbf{0.15 pp} \\
 \midrule
 UNSW-NB15 & DER++ ($h=128$) & 5,249 & 91.81\% & \textbf{90.84\%} & 93.36\% & 91.83\% & 4.39 pp \\
 UNSW-NB15 & SOUL-Base ($h=128$) & 5,249 & 89.16\% & 88.07\% & \textbf{95.19\%} & 86.81\% & 9.97 pp \\
-UNSW-NB15 & \textbf{AFB-NSLA v3} & 5,316 & \textbf{91.83\%} & 90.69\% & 92.15\% & \textbf{92.03\%} & \textbf{0.68 pp} \\
+UNSW-NB15 & \textbf{AFB-NSLA} & 5,316 & \textbf{91.83\%} & 90.69\% & 92.15\% & \textbf{92.03\%} & \textbf{0.68 pp} \\
 \bottomrule
 \end{tabular}%
 }
@@ -278,14 +278,14 @@ UNSW-NB15 & \textbf{AFB-NSLA v3} & 5,316 & \textbf{91.83\%} & 90.69\% & 92.15\% 
   tick label style={font=\scriptsize}, label style={font=\footnotesize}
 ]
 \addplot[color=primary, mark=*, thick] coordinates {(0,83.79) (1,84.09) (2,86.54) (3,86.44)};
-\addlegendentry{AFB-NSLA v3}
+\addlegendentry{AFB-NSLA}
 \addplot[color=tealacc, mark=square*, thick, dashed] coordinates {(0,83.79) (1,85.50) (2,88.34) (3,83.05)};
 \addlegendentry{DER++ ($B=200$)}
 \addplot[color=amberacc, mark=triangle*, thick, dotted] coordinates {(0,83.79) (1,71.77) (2,65.96) (3,24.62)};
 \addlegendentry{GPM}
 \end{axis}
 \end{tikzpicture}
-\caption{Task-0 (DoS) retention trajectory on NSL-KDD across Tasks $0 \to 3$. GPM collapses to $24.62\%$, whereas AFB-NSLA~v3 preserves $86.44\%$ ($0.15$~pp Mean CF) while reaching $87.98\%$ on Probe and $92.88\%$ on U2R.}
+\caption{Task-0 (DoS) retention trajectory on NSL-KDD across Tasks $0 \to 3$. GPM collapses to $24.62\%$, whereas AFB-NSLA preserves $86.44\%$ ($0.15$~pp Mean CF) while reaching $87.98\%$ on Probe and $92.88\%$ on U2R.}
 \label{fig:retention}
 \end{figure}
 
@@ -305,19 +305,19 @@ UNSW-NB15 & \textbf{AFB-NSLA v3} & 5,316 & \textbf{91.83\%} & 90.69\% & 92.15\% 
 \addplot[fill=primary!85] coordinates {(DoS,86.44) (Probe,87.98) (R2L,59.36) (U2R,92.88)};
 \addplot[fill=tealacc!80] coordinates {(DoS,83.05) (Probe,80.51) (R2L,60.17) (U2R,91.13)};
 \addplot[fill=amberacc!80] coordinates {(DoS,24.62) (Probe,62.45) (R2L,56.08) (U2R,93.03)};
-\legend{AFB-NSLA v3, DER++, GPM}
+\legend{AFB-NSLA, DER++, GPM}
 \end{axis}
 \end{tikzpicture}
-\caption{Final per-family accuracy on NSL-KDD after Task~3. AFB-NSLA~v3 outperforms DER++ by $+7.47$~pp on Probe and $+3.39$~pp on DoS.}
+\caption{Final per-family accuracy on NSL-KDD after Task~3. AFB-NSLA outperforms DER++ by $+7.47$~pp on Probe and $+3.39$~pp on DoS.}
 \label{fig:per_family}
 \end{figure}
 
 \subsection{Component Ablation Study}
-Table~\ref{tab:comp_ablation} isolates the incremental impact of each architectural module under $r_t=8$ with per-slice adapter bias. Without locking or centered routing, adding $P_\perp$ constrains uncentered fallback (`Base` $\to$ `+ P_perp`) while lifting UNSW-NB15 accuracy ($88.53\% \to 88.77\%$) and cutting UNSW-NB15 CF ($3.98 \to 3.80$~pp). Crucially, in a direct ablation on the full locked + centered model, enabling centered attack-only $P_\perp$ improves NSL-KDD accuracy ($81.62\% \to 81.66\%$) and cuts forgetting on \emph{both} benchmarks ($0.35 \to 0.15$~pp on NSL-KDD; $0.79 \to 0.68$~pp on UNSW-NB15 at $91.83\%$ Acc).
+Table~\ref{tab:comp_ablation} isolates the incremental impact of each architectural module under $r_t=8$ with per-slice adapter bias. Without locking or centered routing, adding $P_\perp$ constrains uncentered fallback (\texttt{Base} $\to$ \texttt{+$P_\perp$}) while lifting UNSW-NB15 accuracy ($88.53\% \to 88.77\%$) and cutting UNSW-NB15 CF ($3.98 \to 3.80$~pp). Crucially, in a direct ablation on the full locked + centered model, enabling centered attack-only $P_\perp$ improves NSL-KDD accuracy ($81.62\% \to 81.66\%$) and cuts forgetting on \emph{both} benchmarks ($0.35 \to 0.15$~pp on NSL-KDD; $0.79 \to 0.68$~pp on UNSW-NB15 at $91.83\%$ Acc).
 
 \begin{table}[!htbp]
 \centering
-\caption{Incremental Component Ablation of AFB-NSLA v3.}
+\caption{Incremental Component Ablation of AFB-NSLA.}
 \label{tab:comp_ablation}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{lcccc}
@@ -338,11 +338,11 @@ Full without $P_\perp$ (Centered + Lock) & 81.62\% & 0.35 pp & \textbf{91.89\%} 
 \subsection{Multi-Seed Stability}
 Table~\ref{tab:multiseed} reports mean $\pm$ standard deviation across 5 random seeds on NSL-KDD and UNSW-NB15 and 3 seeds on 4-day CIC-IDS2017. Variance remains tight across all metrics, confirming that chronological locking and centered attack-subspace routing do not depend on a fortunate initialization.
 
-\textbf{Paired Statistical Significance vs.\ DER++ ($B=200$):} Across 5 paired seeds ($\text{df}=4$), AFB-NSLA~v3 achieves statistically significant Mean CF reductions on both NSL-KDD ($-0.02$~pp vs.\ $3.96$~pp, $\Delta_{\text{CF}} = 3.99 \pm 2.62$~pp, $t=3.40, p=0.02717$) and UNSW-NB15 ($0.69$~pp vs.\ $5.20$~pp, $\Delta_{\text{CF}} = 4.51 \pm 0.40$~pp, $t=25.02, p=0.00002$), while maintaining higher 5-seed mean accuracy on NSL-KDD ($83.33\%$ vs.\ $80.58\%$, $\Delta = +2.74 \pm 2.77$~pp, $t=2.22, p=0.09105$) and statistically comparable accuracy on UNSW-NB15 ($90.40\%$ vs.\ $91.37\%$, $\Delta = -0.97 \pm 1.02$~pp, $t=-2.13, p=0.10049$).
+\textbf{Paired Statistical Significance vs.\ DER++ ($B=200$):} Across 5 paired seeds ($\text{df}=4$), AFB-NSLA achieves statistically significant Mean CF reductions on both NSL-KDD ($-0.02$~pp vs.\ $3.96$~pp, $\Delta_{\text{CF}} = 3.99 \pm 2.62$~pp, $t=3.40, p=0.02717$) and UNSW-NB15 ($0.69$~pp vs.\ $5.20$~pp, $\Delta_{\text{CF}} = 4.51 \pm 0.40$~pp, $t=25.02, p=0.00002$), while maintaining higher 5-seed mean accuracy on NSL-KDD ($83.33\%$ vs.\ $80.58\%$, $\Delta = +2.74 \pm 2.77$~pp, $t=2.22, p=0.09105$) and statistically comparable accuracy on UNSW-NB15 ($90.40\%$ vs.\ $91.37\%$, $\Delta = -0.97 \pm 1.02$~pp, $t=-2.13, p=0.10049$).
 
 \begin{table}[!htbp]
 \centering
-\caption{Multi-Seed Stability of AFB-NSLA v3 (mean $\pm$ std).}
+\caption{Multi-Seed Stability of AFB-NSLA (mean $\pm$ std).}
 \label{tab:multiseed}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{lcccc}
@@ -360,9 +360,9 @@ CIC-IDS2017 & 3 & $99.22 \pm 0.19$ & $0.9266 \pm 0.0114$ & $0.43 \pm 0.15$ \\
 \subsection{Threshold Sensitivity and Rank-Recycling Stress Test}
 Table~\ref{tab:ablation} evaluates sensitivity to $(\tau_{\text{lock}}, p_{\text{lock}})$. Removing the confidence lock ($p_{\text{lock}}=\text{None}$) drops NSL-KDD accuracy to $79.63\%$ and raises Mean CF from $0.15$~pp to $1.10$~pp. Across $\tau_{\text{lock}} \in [0.82, 0.92]$ and $p_{\text{lock}} \in [0.80, 0.90]$, accuracy varies by $<0.7$~pp, demonstrating robustness without per-dataset tuning.
 
-Finally, we stress-test rank saturation on an \textbf{8-task split of UNSW-NB15} (isolating Generic, Exploits, DoS, Fuzzers, Reconnaissance, Analysis, Backdoor, and Shellcode+Worms) with $R_{\max}=24$. Under saturated $r_t=6$ ($7 \times 6 = 42 > 24$), AFB-NSLA~v3 bounds Max CF better than DER++ ($13.13$~pp vs.\ $20.11$~pp) at $88.82\%$ accuracy ($3.25$~pp Mean CF). Switching to adaptive rank allocation ($r_t=4$) eliminates early saturation and achieves \textbf{90.81\% accuracy} with \textbf{0.24~pp Mean CF} ($16.1\times$ lower than DER++'s $3.87$~pp) and \textbf{3.12~pp Max CF} ($6.4\times$ lower than DER++'s $20.11$~pp).
+Finally, we stress-test rank saturation on an \textbf{8-task split of UNSW-NB15} (isolating Generic, Exploits, DoS, Fuzzers, Reconnaissance, Analysis, Backdoor, and Shellcode+Worms) with $R_{\max}=24$. Under saturated $r_t=6$ ($7 \times 6 = 42 > 24$), AFB-NSLA bounds Max CF better than DER++ ($13.13$~pp vs.\ $20.11$~pp) at $88.82\%$ accuracy ($3.25$~pp Mean CF). Switching to adaptive rank allocation ($r_t=4$) eliminates early saturation and achieves \textbf{90.81\% accuracy} with \textbf{0.24~pp Mean CF} ($16.1\times$ lower than DER++'s $3.87$~pp) and \textbf{3.12~pp Max CF} ($6.4\times$ lower than DER++'s $20.11$~pp).
 
-\textbf{Task-Order Permutation Check:} Reversing NSL-KDD into $\text{U2R} \to \text{R2L} \to \text{Probe} \to \text{DoS}$ (placing the rarest 52-sample U2R class at Task~0) yields \textbf{79.36\%} accuracy and \textbf{69.89\%} Macro-F1 for AFB-NSLA~v3 with \textbf{0.94~pp Mean CF} (vs.\ $78.51\%$ Acc, $68.11\%$ F1, and $2.08$~pp Mean CF for parameter-matched DER++).
+\textbf{Task-Order Permutation Check:} Reversing NSL-KDD into $\text{U2R} \to \text{R2L} \to \text{Probe} \to \text{DoS}$ (placing the rarest 52-sample U2R class at Task~0) yields \textbf{79.36\%} accuracy and \textbf{69.89\%} Macro-F1 for AFB-NSLA with \textbf{0.94~pp Mean CF} (vs.\ $78.51\%$ Acc, $68.11\%$ F1, and $2.08$~pp Mean CF for parameter-matched DER++).
 
 \begin{table}[!htbp]
 \centering
@@ -385,7 +385,7 @@ $\tau_{\text{lock}}$ & $p_{\text{lock}}$ & \textbf{NSL Acc} & \textbf{NSL CF} & 
 \end{table}
 
 \subsection{Autonomous Open-World Streaming Extension (AFB-NSLA-Auto)}
-To eliminate manual task boundaries, full post-Task-0 labeling, and manual rank selection in live SOC streams, we extend AFB-NSLA~v3 into \textbf{AFB-NSLA-Auto} (using $R_{\max}=16$ on 78-D CIC-IDS2017 with in-place lowest-norm slice recycling so total parameters never exceed $7{,}994 < 8{,}000$ even after 10+ drift events): (i) an unsupervised drift detector triggers slice allocation whenever the fraction of unclaimed orthogonal-residual flows or out-of-envelope anomalies exceeds $\delta_{\text{drift}}=0.14$, (ii) a benign-safe chronological lock ($p_j \ge 0.85 \lor (\cos \ge 0.88 \land p_j \ge 0.50)$) prevents noisy pseudo-exemplars from shadowing novel attacks, and (iii) a diagonal Mahalanobis benign envelope using the 95th/99th-percentile Task-0 benign z-score radii ($0.85\,r_{95}$ vs.\ $1.15\,r_{99}$) paired with a coherent directional-shift detector over the window's mean unit centered direction ($\|\bar{\mathbf{z}}_{\text{win}}\|_2 > 0.35, \cos \ge 0.65$) generates high-precision pseudo-labels with a $64$-sample Task-0 benign anchor fallback and optional $\le 5\%$ active SOC querying.
+To eliminate manual task boundaries, full post-Task-0 labeling, and manual rank selection in live SOC streams, we extend AFB-NSLA into \textbf{AFB-NSLA-Auto} (using $R_{\max}=16$ on 78-D CIC-IDS2017 with in-place lowest-norm slice recycling so total parameters never exceed $7{,}994 < 8{,}000$ even after 10+ drift events): (i) an unsupervised drift detector triggers slice allocation whenever the fraction of unclaimed orthogonal-residual flows or out-of-envelope anomalies exceeds $\delta_{\text{drift}}=0.14$, (ii) a benign-safe chronological lock ($p_j \ge 0.85 \lor (\cos \ge 0.88 \land p_j \ge 0.50)$) prevents noisy pseudo-exemplars from shadowing novel attacks, and (iii) a diagonal Mahalanobis benign envelope using the 95th/99th-percentile Task-0 benign z-score radii ($0.85\,r_{95}$ vs.\ $1.15\,r_{99}$) paired with a coherent directional-shift detector over the window's mean unit centered direction ($\|\bar{\mathbf{z}}_{\text{win}}\|_2 > 0.35, \cos \ge 0.65$) generates high-precision pseudo-labels with a $64$-sample Task-0 benign anchor fallback and optional $\le 5\%$ active SOC querying.
 
 To evaluate both stage-wise and true boundary-crossing drift, we test both two half-task windows per stage and a continuous concatenated stream sliced into fixed $4{,}000$-flow \emph{mixed-boundary} windows where attack families transition mid-window. As shown in Table~\ref{tab:auto_stream}, adaptation completes in $8.4$--$20.4\text{ s}$ total across all unseen windows ($6.08$--$18.72~\mu\text{s}$/flow inference). With \textbf{0.00\% human labels after Task~0}, AFB-NSLA-Auto achieves $80.16$--$80.84\%$ accuracy on NSL-KDD (beating $100\%$-labeled DER++ at $78.71\%$), $78.21$--$81.03\%$ on UNSW-NB15, and $79.67$--$81.26\%$ on CIC-IDS2017. Under $4{,}000$-flow mixed-boundary windows with $\le 5\%$ drift-triggered SOC queries (only $0.83\%$--$3.75\%$ of total stream flows labeled), accuracy rises to $82.56\%$ (NSL-KDD), $83.21\%$ (UNSW-NB15), and $88.80\%$ (CIC-IDS2017, $91.1\%$ on Task~3 DDoS).
 
@@ -398,20 +398,20 @@ To evaluate both stage-wise and true boundary-crossing drift, we test both two h
 \toprule
 \textbf{Dataset} & \textbf{Stream / Mode} & \textbf{Labels} & \textbf{Train} & \textbf{Inf/Flow} & \textbf{Acc (\%)} & \textbf{PR-AUC} \\
 \midrule
-NSL-KDD & Stage-Wise (0% Labels) & 0.00\% & 8.4 s & 12.58 $\mu$s & 80.84 & 0.7314 \\
-NSL-KDD & Stage-Wise (5% Query) & 4.92\% & 8.4 s & 14.74 $\mu$s & 82.16 & 0.7468 \\
-NSL-KDD & Mixed-4k (0% Labels) & 0.00\% & 11.5 s & 14.94 $\mu$s & 80.16 & 0.7488 \\
-NSL-KDD & Mixed-4k (5% Query) & 3.75\% & 13.6 s & 19.40 $\mu$s & 82.56 & 0.7708 \\
+NSL-KDD & Stage-Wise (0\% Labels) & 0.00\% & 8.4 s & 12.58 $\mu$s & 80.84 & 0.7314 \\
+NSL-KDD & Stage-Wise (5\% Query) & 4.92\% & 8.4 s & 14.74 $\mu$s & 82.16 & 0.7468 \\
+NSL-KDD & Mixed-4k (0\% Labels) & 0.00\% & 11.5 s & 14.94 $\mu$s & 80.16 & 0.7488 \\
+NSL-KDD & Mixed-4k (5\% Query) & 3.75\% & 13.6 s & 19.40 $\mu$s & 82.56 & 0.7708 \\
 \midrule
-UNSW-NB15 & Stage-Wise (0% Labels) & 0.00\% & 10.0 s & 7.63 $\mu$s & 78.21 & 0.8104 \\
-UNSW-NB15 & Stage-Wise (5% Query) & 5.00\% & 9.9 s & 6.08 $\mu$s & 81.07 & 0.8560 \\
-UNSW-NB15 & Mixed-4k (0% Labels) & 0.00\% & 13.2 s & 13.60 $\mu$s & 81.03 & 0.9087 \\
-UNSW-NB15 & Mixed-4k (5% Query) & 1.91\% & 9.6 s & 9.48 $\mu$s & 83.21 & 0.9089 \\
+UNSW-NB15 & Stage-Wise (0\% Labels) & 0.00\% & 10.0 s & 7.63 $\mu$s & 78.21 & 0.8104 \\
+UNSW-NB15 & Stage-Wise (5\% Query) & 5.00\% & 9.9 s & 6.08 $\mu$s & 81.07 & 0.8560 \\
+UNSW-NB15 & Mixed-4k (0\% Labels) & 0.00\% & 13.2 s & 13.60 $\mu$s & 81.03 & 0.9087 \\
+UNSW-NB15 & Mixed-4k (5\% Query) & 1.91\% & 9.6 s & 9.48 $\mu$s & 83.21 & 0.9089 \\
 \midrule
-CIC-IDS2017 & Stage-Wise (0% Labels) & 0.00\% & 15.4 s & 14.46 $\mu$s & 81.26 & 0.3092 \\
-CIC-IDS2017 & Stage-Wise (5% Query) & 5.00\% & 13.0 s & 13.57 $\mu$s & 88.75 & 0.4594 \\
-CIC-IDS2017 & Mixed-4k (0% Labels) & 0.00\% & 20.4 s & 17.36 $\mu$s & 79.67 & 0.2289 \\
-CIC-IDS2017 & Mixed-4k (5% Query) & 0.83\% & 18.1 s & 18.72 $\mu$s & 88.80 & 0.4428 \\
+CIC-IDS2017 & Stage-Wise (0\% Labels) & 0.00\% & 15.4 s & 14.46 $\mu$s & 81.26 & 0.3092 \\
+CIC-IDS2017 & Stage-Wise (5\% Query) & 5.00\% & 13.0 s & 13.57 $\mu$s & 88.75 & 0.4594 \\
+CIC-IDS2017 & Mixed-4k (0\% Labels) & 0.00\% & 20.4 s & 17.36 $\mu$s & 79.67 & 0.2289 \\
+CIC-IDS2017 & Mixed-4k (5\% Query) & 0.83\% & 18.1 s & 18.72 $\mu$s & 88.80 & 0.4428 \\
 \bottomrule
 \end{tabular}%
 }
@@ -424,11 +424,11 @@ CIC-IDS2017 & Mixed-4k (5% Query) & 0.83\% & 18.1 s & 18.72 $\mu$s & 88.80 & 0.4
 \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \item \textbf{Rank Saturation ($T \gg R_{\max}/r_t$):} Overwriting an occupied slice once $R_{\max}$ fills reintroduces forgetting ($3.25$~pp Mean CF under $r_t=6$ on 8 tasks). Practitioners should scale $r_t \approx \lfloor R_{\max}/(T-1)\rfloor$ (e.g., $r_t=4$ yields $0.24$~pp CF) or merge low-drift tasks before recycling.
 \item \textbf{Inference Latency:} Checking chronological locks and slice heads requires $5.10$--$12.87~\mu\text{s}$/flow on a single CPU thread ($>77{,}000$ flows/s) compared to $0.83$--$1.75~\mu\text{s}$/flow for a single-head MLP. This remains well within real-time SOC flow-export rates, and can be batched on GPU via the companion PyTorch implementation.
-\item \textbf{Accuracy--Forgetting Trade-off \& Reproducibility:} Against 5-seed class-stratified DER++ on UNSW-NB15, AFB-NSLA~v3 trades statistically comparable multi-seed accuracy ($90.40\%$ vs.\ $91.37\%$, $p=0.100$) for a $7.5\times$ reduction in Mean CF ($0.69$ vs.\ $5.20$~pp, $p=0.00002$). All experiments execute on our deterministic NumPy engine using public datasets (NSL-KDD, UNSW-NB15, CIC-IDS2017) with fixed seeds and strict Task-0 normalization, with a verified PyTorch module provided for GPU deployment.
+\item \textbf{Accuracy--Forgetting Trade-off \& Reproducibility:} Against 5-seed class-stratified DER++ on UNSW-NB15, AFB-NSLA trades statistically comparable multi-seed accuracy ($90.40\%$ vs.\ $91.37\%$, $p=0.100$) for a $7.5\times$ reduction in Mean CF ($0.69$ vs.\ $5.20$~pp, $p=0.00002$). All experiments execute on our deterministic NumPy engine using public datasets (NSL-KDD, UNSW-NB15, CIC-IDS2017) with fixed seeds and strict Task-0 normalization, with a verified PyTorch module provided for GPU deployment.
 \end{enumerate}
 
 \section{Conclusion}
-AFB-NSLA resolves the stability--plasticity--size trilemma in continual network intrusion detection by combining a frozen Task-0 backbone, rank-capped ReLU null-space slices, centered attack-subspace routing, and chronological confidence/cosine locking. Across NSL-KDD, UNSW-NB15, and 4-day CIC-IDS2017 under strict 8,000-parameter ($<105$~KB) and 200-exemplar caps, AFB-NSLA~v3 achieves near-zero forgetting ($0.15$--$0.68$~pp Mean CF) and state-of-the-art NSL-KDD accuracy/F1, UNSW-NB15 single-seed accuracy/TPR, and CIC-IDS2017 PR-AUC, and extends cleanly to mixed-boundary autonomous streaming via AFB-NSLA-Auto.
+AFB-NSLA resolves the stability--plasticity--size trilemma in continual network intrusion detection by combining a frozen Task-0 backbone, rank-capped ReLU null-space slices, centered attack-subspace routing, and chronological confidence/cosine locking. Across NSL-KDD, UNSW-NB15, and 4-day CIC-IDS2017 under strict 8,000-parameter ($<105$~KB) and 200-exemplar caps, AFB-NSLA achieves near-zero forgetting ($0.15$--$0.68$~pp Mean CF) and state-of-the-art NSL-KDD accuracy/F1, UNSW-NB15 single-seed accuracy/TPR, and CIC-IDS2017 PR-AUC, and extends cleanly to mixed-boundary autonomous streaming via AFB-NSLA-Auto.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

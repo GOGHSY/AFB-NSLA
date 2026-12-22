@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AFB-NSLA v3: Bounded-Capacity Continual Learning for Network Intrusion Detection</title>
+<title>AFB-NSLA: Bounded-Capacity Continual Learning for Network Intrusion Detection</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -308,7 +308,7 @@ ol.refs li {
   <header class="hero">
     <h1>Null-space isolation eliminates catastrophic forgetting under fixed model budgets</h1>
     <p class="deck">
-      AFB-NSLA v3 pairs a frozen Task-0 backbone with a nonlinear ReLU residual pool (centered attack-only null-space projection, per-slice adapter bias, and full rank allocation), per-slice Adam heads, and a chronological cosine + confidence lock (&tau;<sub>lock</sub> = 0.88, <var>p<sub>j</sub></var> &ge; 0.85) with centered attack-subspace routing, cutting mean forgetting to 0.15 pp on NSL-KDD, 0.68 pp on UNSW-NB15, and 0.22 pp on 4-day CIC-IDS2017 (with 0.9126 Attack PR-AUC vs. 0.7540 for class-stratified DER++ and 0.8154 for Replay + EWC) under an 8,000-parameter cap and strict Task-0-only normalization.
+      AFB-NSLA pairs a frozen Task-0 backbone with a nonlinear ReLU residual pool (centered attack-only null-space projection, per-slice adapter bias, and full rank allocation), per-slice Adam heads, and a chronological cosine + confidence lock (&tau;<sub>lock</sub> = 0.88, <var>p<sub>j</sub></var> &ge; 0.85) with centered attack-subspace routing, cutting mean forgetting to 0.15 pp on NSL-KDD, 0.68 pp on UNSW-NB15, and 0.22 pp on 4-day CIC-IDS2017 (with 0.9126 Attack PR-AUC vs. 0.7540 for class-stratified DER++ and 0.8154 for Replay + EWC) under an 8,000-parameter cap and strict Task-0-only normalization.
     </p>
     <div class="hero-metrics">
       <div>
@@ -343,7 +343,7 @@ ol.refs li {
   </section>
 
   <section class="sec-s">
-    <h2>Mathematical formulation for bounded size and v3 nonlinear isolation</h2>
+    <h2>Mathematical formulation for bounded size and nonlinear isolation</h2>
     <p>
       After Task 1 completes, the base encoder <var>W</var><sub>1</sub>, <var>b</var><sub>1</sub> and classifier head <var>W</var><sub>h</sub>, <var>b</var><sub>h</sub> are frozen permanently. Every subsequent task <var>t</var> &ge; 2 trains only a dedicated rank-<var>r<sub>t</sub></var> nonlinear bottleneck slice with a per-slice head (<var>W</var><sub>head,<var>t</var></sub>, <var>b</var><sub>head,<var>t</var></sub>) inside a single fixed-capacity pool (<var>R</var><sub>max</sub> = 24), capping total model size independently of task count <var>T</var>.
     </p>
@@ -353,18 +353,18 @@ ol.refs li {
       &Delta;z<sub>t</sub>(x) = W<sub>head,t</sub> &middot; ReLU(x A<sub>t</sub><sup>T</sup>) + b<sub>head,t</sub> , &nbsp;&nbsp;&nbsp; lock(x) = min{ j &lt; t : max<sub>m &isin; M<sub>j</sub></sub> cos(x, m) &ge; 0.88 }
     </div>
     <p>
-      When a test flow matches a normalized attack exemplar in an earlier task's memory <var>M<sub>j</sub></var> at cosine similarity &ge; 0.88, inference locks chronologically to that earliest matching slice before later adapters can interfere. Combined with focal-modulated Adam updates (&gamma; = 2.0), v3 preserves minority attack recall (R2L and U2R) while lifting overall decision accuracy.
+      When a test flow matches a normalized attack exemplar in an earlier task's memory <var>M<sub>j</sub></var> at cosine similarity &ge; 0.88, inference locks chronologically to that earliest matching slice before later adapters can interfere. Combined with focal-modulated Adam updates (&gamma; = 2.0), AFB-NSLA preserves minority attack recall (R2L and U2R) while lifting overall decision accuracy.
     </p>
   </section>
 
   <section class="sec-s">
     <figure>
-      <div class="fig-title">AFB-NSLA v3 cuts mean catastrophic forgetting below 0.70 pp across all real NIDS benchmarks</div>
+      <div class="fig-title">AFB-NSLA cuts mean catastrophic forgetting below 0.70 pp across all real NIDS benchmarks</div>
       <svg viewBox="0 0 680 492" width="100%" role="img" aria-label="Grouped horizontal bar chart comparing Mean Catastrophic Forgetting in percentage points across Real NSL-KDD, Real UNSW-NB15, and 4-Day CIC-IDS2017.">
         <rect x="0" y="0" width="680" height="492" fill="#FFFFFF"/>
         <!-- Legend -->
         <rect x="190" y="14" width="12" height="12" fill="#2563EB"/>
-        <text x="208" y="25" font-size="13" fill="#111827">AFB-NSLA v3 (Proposed)</text>
+        <text x="208" y="25" font-size="13" fill="#111827">AFB-NSLA (Proposed)</text>
         <rect x="375" y="14" width="12" height="12" fill="#0D9488"/>
         <text x="393" y="25" font-size="13" fill="#111827">DER++ (B=200)</text>
         <rect x="505" y="14" width="12" height="12" fill="#9CA3AF"/>
@@ -386,7 +386,7 @@ ol.refs li {
 
         <!-- Group 1: Real NSL-KDD (0.15, 5.42, 29.20) -->
         <text x="176" y="128" text-anchor="end" font-size="14" font-weight="600" fill="#111827">Real NSL-KDD</text>
-        <g class="bar-group"><title>AFB-NSLA v3: 0.15 pp</title>
+        <g class="bar-group"><title>AFB-NSLA: 0.15 pp</title>
           <rect class="bar-mark" x="232" y="98" width="2" height="18" fill="#2563EB"/>
           <text x="240" y="112" font-size="13" class="mono" fill="#1D4ED8">0.15 pp</text>
         </g>
@@ -401,7 +401,7 @@ ol.refs li {
 
         <!-- Group 2: Real UNSW-NB15 (0.68, 4.77, 25.69) -->
         <text x="176" y="254" text-anchor="end" font-size="14" font-weight="600" fill="#111827">Real UNSW-NB15</text>
-        <g class="bar-group"><title>AFB-NSLA v3: 0.68 pp</title>
+        <g class="bar-group"><title>AFB-NSLA: 0.68 pp</title>
           <rect class="bar-mark" x="232" y="224" width="8.6" height="18" fill="#2563EB"/>
           <text x="248" y="238" font-size="13" class="mono" fill="#1D4ED8">0.68 pp</text>
         </g>
@@ -416,7 +416,7 @@ ol.refs li {
 
         <!-- Group 3: 4-Day CIC-IDS2017 (0.22, 1.08, 1.69) -->
         <text x="176" y="380" text-anchor="end" font-size="14" font-weight="600" fill="#111827">4-Day CIC-IDS2017</text>
-        <g class="bar-group"><title>AFB-NSLA v3: 0.22 pp</title>
+        <g class="bar-group"><title>AFB-NSLA: 0.22 pp</title>
           <rect class="bar-mark" x="232" y="350" width="2.8" height="18" fill="#2563EB"/>
           <text x="242" y="364" font-size="13" class="mono" fill="#1D4ED8">0.22 pp</text>
         </g>
@@ -479,7 +479,7 @@ ol.refs li {
             <td class="num">10.11 pp</td>
           </tr>
           <tr class="highlight">
-            <td class="accent">NSL-KDD (148.5k rows) &middot; AFB-NSLA v3 (Centered + Lock)</td>
+            <td class="accent">NSL-KDD (148.5k rows) &middot; AFB-NSLA (Centered + Lock)</td>
             <td class="num">6,460 / 8,000</td>
             <td class="num">81.66%</td>
             <td class="num">0.7709</td>
@@ -511,7 +511,7 @@ ol.refs li {
             <td class="num">11.89 pp</td>
           </tr>
           <tr class="highlight">
-            <td class="accent">UNSW-NB15 (175.3k rows) &middot; AFB-NSLA v3 (Centered + Lock)</td>
+            <td class="accent">UNSW-NB15 (175.3k rows) &middot; AFB-NSLA (Centered + Lock)</td>
             <td class="num">5,316 / 8,000</td>
             <td class="num">91.83%</td>
             <td class="num">0.9811</td>
@@ -543,7 +543,7 @@ ol.refs li {
             <td class="num">1.80 pp</td>
           </tr>
           <tr class="highlight">
-            <td class="accent">CIC-IDS2017 (480.0k rows) &middot; AFB-NSLA v3 (Centered + Lock)</td>
+            <td class="accent">CIC-IDS2017 (480.0k rows) &middot; AFB-NSLA (Centered + Lock)</td>
             <td class="num">7,890 / 8,000</td>
             <td class="num">99.48%</td>
             <td class="num">0.9126</td>
@@ -560,7 +560,7 @@ ol.refs li {
 
     <h3>Multi-seed stability (mean &plusmn; std)</h3>
     <p>
-      Across 5 random seeds on NSL-KDD and UNSW-NB15 and 3 seeds on 4-day CIC-IDS2017, AFB-NSLA v3 preserves tight variance: <strong>83.33 &plusmn; 0.94%</strong> accuracy (0.7364 &plusmn; 0.0183 PR-AUC, &minus;0.02 &plusmn; 0.23 pp Mean CF) on NSL-KDD, <strong>90.40 &plusmn; 0.85%</strong> accuracy (0.9775 &plusmn; 0.0051 PR-AUC, 0.69 &plusmn; 0.13 pp Mean CF) on UNSW-NB15, and <strong>99.22 &plusmn; 0.19%</strong> accuracy (0.9266 &plusmn; 0.0114 PR-AUC, 0.43 &plusmn; 0.15 pp Mean CF) on CIC-IDS2017.
+      Across 5 random seeds on NSL-KDD and UNSW-NB15 and 3 seeds on 4-day CIC-IDS2017, AFB-NSLA preserves tight variance: <strong>83.33 &plusmn; 0.94%</strong> accuracy (0.7364 &plusmn; 0.0183 PR-AUC, &minus;0.02 &plusmn; 0.23 pp Mean CF) on NSL-KDD, <strong>90.40 &plusmn; 0.85%</strong> accuracy (0.9775 &plusmn; 0.0051 PR-AUC, 0.69 &plusmn; 0.13 pp Mean CF) on UNSW-NB15, and <strong>99.22 &plusmn; 0.19%</strong> accuracy (0.9266 &plusmn; 0.0114 PR-AUC, 0.43 &plusmn; 0.15 pp Mean CF) on CIC-IDS2017.
     </p>
   </section>
 
@@ -582,7 +582,7 @@ ol.refs li {
       <div>
         <h3>PyTorch GPU readiness</h3>
         <p>
-          The companion PyTorch module (<code>fb_nsla_pytorch.py</code>) implements the full v3 architecture—<code>F.relu</code> bottlenecks in <code>FBNSLALinear</code>, per-task <code>slice_heads</code>, and <code>task_atk_mem_norm</code> cosine locking—alongside SOUL-style open-world auto-labeling.
+          The companion PyTorch module (<code>fb_nsla_pytorch.py</code>) implements the full AFB-NSLA architecture—<code>F.relu</code> bottlenecks in <code>FBNSLALinear</code>, per-task <code>slice_heads</code>, and <code>task_atk_mem_norm</code> cosine locking—alongside SOUL-style open-world auto-labeling.
         </p>
       </div>
     </div>

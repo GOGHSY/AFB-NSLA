@@ -1,10 +1,10 @@
 """
-FB-NSLA v3: Exact 0.00 pp Catastrophic Forgetting + Improved Continual Learning Accuracy
+AFB-NSLA: Fixed-Budget Null-Space Low-Rank Adapter for Continual Network Intrusion Detection
 Tested on BOTH real datasets:
   1. NSL-KDD (148,517 flows, 4 tasks: DoS -> Probe -> R2L -> U2R)
   2. UNSW-NB15 (175,341 flows, 4 tasks: Generic -> Exploits+DoS -> Fuzzers+Recon -> Rare)
 
-Key Upgrades for CF = 0.00 pp & Higher CL Accuracy:
+Key Mechanisms for Near-Zero Catastrophic Forgetting & High Continual Accuracy:
   - Adam optimizer + per-slice lightweight head (still < 7,500 params total)
   - Immutable Chronological k-NN Cosine Lock in Bounded Buffer M (|M| <= 200):
     Any sample matching a prior task's immutable exemplars (cos_sim >= tau_lock)
@@ -152,9 +152,9 @@ def compute_cf(R):
 
 
 # ---------------------------------------------------------------------------
-# FB-NSLA v3: Chronology-Locked Cosine Exemplar Gate + Adam Per-Slice Heads
+# AFB-NSLA: Chronology-Locked Cosine Exemplar Gate + Adam Per-Slice Heads
 # ---------------------------------------------------------------------------
-class FBNSLAv3:
+class FBNSLA:
     def __init__(
         self,
         in_dim,
@@ -462,7 +462,7 @@ class FBNSLAv3:
 def run_eval(name, loader_fn, tau_lock):
     tasks, in_dim = loader_fn(seed=42)
     T = len(tasks)
-    model = FBNSLAv3(in_dim=in_dim, hid_dim=64, r_max=24, b_mem=200, tau_lock=tau_lock, seed=42)
+    model = FBNSLA(in_dim=in_dim, hid_dim=64, r_max=24, b_mem=200, tau_lock=tau_lock, seed=42)
     R = np.zeros((T, T))
     prs = []
     for t in range(T):

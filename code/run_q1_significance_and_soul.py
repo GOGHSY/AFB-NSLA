@@ -1,7 +1,7 @@
 """
 Q1 Statistical Significance & SOUL-Base (GPM + Replay B=200) Head-to-Head Benchmark
 1. Evaluates SOUL-Base (GPM orthogonal projection + B=200 replay) on NSL-KDD, UNSW-NB15, and CIC-IDS2017.
-2. Runs 5-seed paired comparison (FB-NSLA v3 vs. DER++) on NSL-KDD and UNSW-NB15 with paired t-test p-values.
+2. Runs 5-seed paired comparison (AFB-NSLA vs. DER++) on NSL-KDD and UNSW-NB15 with paired t-test p-values.
 """
 
 import os
@@ -9,7 +9,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, sigmoid, binary_pr_auc, compute_cf
+from fb_nsla_real import FBNSLA, load_nsl_kdd, load_unsw_nb15, sigmoid, binary_pr_auc, compute_cf
 from test_fb_nsla_cicids2017 import load_cicids2017_4day
 from run_paper_experiments import CLBaselineMLP, compute_soc_metrics
 
@@ -131,14 +131,14 @@ def run_soul_benchmarks():
 
 
 def run_paired_significance():
-    print("\n=== 2. 5-Seed Paired Significance (FB-NSLA v3 vs. DER++ B=200) ===", flush=True)
+    print("\n=== 2. 5-Seed Paired Significance (AFB-NSLA vs. DER++ B=200) ===", flush=True)
     seeds = [42, 7, 123, 256, 999]
     for dname, loader_fn in [("NSL-KDD", load_nsl_kdd), ("UNSW-NB15", load_unsw_nb15)]:
         acc_nsla, acc_der, cf_nsla, cf_der = [], [], [], []
         for sd in seeds:
             tasks, ind = loader_fn(sd)
             T = len(tasks)
-            m_n = FBNSLAv3(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=sd)
+            m_n = FBNSLA(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=sd)
             m_d = CLBaselineMLP(ind, hid_dim=64, mode="derpp", b_mem=200, seed=sd)
             for label, mod, is_n, acc_l, cf_l in [
                 ("NSLA", m_n, True, acc_nsla, cf_nsla),

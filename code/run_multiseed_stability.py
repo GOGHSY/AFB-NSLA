@@ -1,5 +1,5 @@
 """
-Multi-Seed Stability Check for FB-NSLA v3 (Centered Attack-Subspace + Chronological Lock)
+Multi-Seed Stability Check for AFB-NSLA (Centered Attack-Subspace + Chronological Lock)
 Evaluates Final Accuracy, Attack PR-AUC, Mean CF, and Max CF (mean +/- std) across seeds.
 """
 
@@ -9,7 +9,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, binary_pr_auc, compute_cf
+from fb_nsla_real import FBNSLA, load_nsl_kdd, load_unsw_nb15, binary_pr_auc, compute_cf
 from test_fb_nsla_cicids2017 import load_cicids2017_4day
 
 
@@ -18,7 +18,7 @@ def eval_dataset(name, loader_fn, seeds, r_max=24, **loader_kw):
     for seed in seeds:
         tasks, in_dim = loader_fn(seed=seed, **loader_kw)
         T = len(tasks)
-        model = FBNSLAv3(in_dim=in_dim, hid_dim=64, r_max=r_max, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=seed)
+        model = FBNSLA(in_dim=in_dim, hid_dim=64, r_max=r_max, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=seed)
         R = np.zeros((T, T))
         prs = []
         for t in range(T):
