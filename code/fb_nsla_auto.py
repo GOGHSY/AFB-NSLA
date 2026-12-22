@@ -148,7 +148,7 @@ class FBNSLAAuto(FBNSLAv3):
         zwn = zw / np.maximum(np.linalg.norm(zw, axis=1, keepdims=True), 1e-8)
         win_dir = np.mean(zwn, axis=0)
         win_coh = float(np.linalg.norm(win_dir))
-        coh_anom = (win_coh > 0.35) & ((zwn @ (win_dir / max(win_coh, 1e-8))) >= 0.52) & (max_p < 0.50)
+        coh_anom = (win_coh > 0.35) & ((zwn @ (win_dir / max(win_coh, 1e-8))) >= 0.65) & (max_p < 0.50)
         unrecognized_anom = ((dists > self.ben_radius_p95) & (max_p < 0.50)) | coh_anom
         if self.U_old.shape[1] > 0:
             X_proj = (X_win @ self.U_old) @ self.U_old.T
@@ -174,8 +174,8 @@ class FBNSLAAuto(FBNSLAv3):
         win_dir = np.mean(zwn, axis=0)
         win_coh = float(np.linalg.norm(win_dir))
         dir_sim = zwn @ (win_dir / max(win_coh, 1e-8))
-        # If window has strong directional shift away from benign (win_coh > 0.40), flag aligned flows
-        coh_atk = (win_coh > 0.35) & (dir_sim >= 0.52) & (max_p < 0.35)
+        # If window has strong directional shift away from benign (win_coh > 0.35), flag aligned flows
+        coh_atk = (win_coh > 0.35) & (dir_sim >= 0.65) & (max_p < 0.35)
 
         conf_ben = (dists <= self.ben_radius_p95 * 0.85) & (max_p < 0.25) & (~coh_atk)
         conf_atk = (max_p >= 0.75) | (dists >= self.ben_radius_p99 * 1.15) | coh_atk
@@ -234,6 +234,23 @@ class FBNSLAAuto(FBNSLAv3):
         new_t = len(self.task_mem_norm)
         free_r = max(0, self.r_max - self.used_rank)
         rank_alloc = 6 if free_r >= 12 else 4
+        if self.param_count() + (self.hid_dim + 1) > 8000 and len(self.task_slices) > 1:
+            # Recycle lowest-Frobenius-norm slice in-place so total params strictly stay <= 8,000
+            norms = [np.linalg.norm(self.B_pool[:, s:e]) for (s, e) in self.task_slices[1:]]
+            rec_idx = int(np.argmin(norms)) + 1
+            s_r, e_r = self.task_slices[rec_idx]
+            old_used = self.used_rank
+            self.used_rank = self.r_max
+            tmp_len = len(self.task_slices)
+            self.fit_task(tmp_len, X_tr, y_tr, rank_alloc=e_r - s_r, epochs=epochs, lr=lr)
+            self.used_rank = old_used
+            self.head_W[rec_idx - 1] = self.head_W.pop()
+            self.head_b[rec_idx - 1] = self.head_b.pop()
+            self.task_slices.pop()
+            self.task_mem_norm[rec_idx] = self.task_mem_norm.pop()
+            self.task_subspaces[rec_idx] = self.task_subspaces.pop()
+            self.detected_drifts.append((win_id, rec_idx, round(drift_score, 4), len(X_tr), int(np.sum(y_tr == 1))))
+            return True, drift_score
         self.fit_task(new_t, X_tr, y_tr, rank_alloc=rank_alloc, epochs=epochs, lr=lr)
         self.detected_drifts.append((win_id, new_t, round(drift_score, 4), len(X_tr), int(np.sum(y_tr == 1))))
         return True, drift_score
@@ -245,8 +262,10 @@ def run_autonomous_benchmark(dname, loader_fn):
     print(f"\n=== Autonomous Streaming Benchmark: {dname} (T={T} unseen stream stages) ===", flush=True)
 
     for label, q_budget in [("100% Autonomous (0% Labels)", 0.0), ("Minimal SOC (5% Active Query)", 0.05)]:
+        # Enforce <= 8,000 parameter cap even with 7+ slices on 78-D CIC-IDS2017 (7,393 + 65*(Slices-1) <= 8,000)
+        r_max_cap = 16 if ind >= 78 else 24
         model = FBNSLAAuto(
-            ind, hid_dim=64, r_max=24, b_mem=200,
+            ind, hid_dim=64, r_max=r_max_cap, b_mem=200,
             tau_lock=0.88, p_lock=0.85, drift_thresh=0.14,
             query_budget=q_budget, seed=42,
         )
@@ -276,7 +295,45 @@ def run_autonomous_benchmark(dname, loader_fn):
 
         q_pct = 100.0 * model.labels_queried / max(1, model.total_stream_flows)
         print(
-            f"  {label:30s} | Slices={len(model.task_mem_norm)} | Train={train_s:4.1f}s | Inf={us_per_flow:4.2f}us | "
+            f"  {label:30s} | P={model.param_count():4d} | Slices={len(model.task_mem_norm)} | Train={train_s:4.1f}s | Inf={us_per_flow:4.2f}us | "
+            f"Labels={q_pct:4.2f}% | Acc={np.mean(accs):5.2f}% | PR-AUC={np.mean(prs):.4f} | "
+            f"PerTask={[round(float(a), 1) for a in accs]}",
+            flush=True,
+        )
+
+    print(f"\n=== Mixed-Boundary Sliding-Window Stream (4,000-flow windows): {dname} ===", flush=True)
+    X_stream = np.vstack([tasks[t][0] for t in range(1, T)])
+    y_stream = np.concatenate([tasks[t][1] for t in range(1, T)])
+    for label, q_budget in [("Mixed-Boundary (0% Labels)", 0.0), ("Mixed-Boundary (5% Active)", 0.05)]:
+        r_max_cap = 16 if ind >= 78 else 24
+        model = FBNSLAAuto(
+            ind, hid_dim=64, r_max=r_max_cap, b_mem=200,
+            tau_lock=0.88, p_lock=0.85, drift_thresh=0.14,
+            query_budget=q_budget, seed=42,
+        )
+        X0, y0, _, _ = tasks[0]
+        model.bootstrap_task0(X0, y0, epochs=25, lr=0.008)
+        t_tr0 = time.perf_counter()
+        win_sz = 4000
+        for wi, start in enumerate(range(0, len(X_stream), win_sz), 1):
+            Xw = X_stream[start : start + win_sz]
+            yw = y_stream[start : start + win_sz]
+            if len(Xw) >= 200:
+                model.process_stream_window(wi, Xw, y_oracle=yw)
+        train_s = time.perf_counter() - t_tr0
+        accs, prs = [], []
+        t_inf0 = time.perf_counter()
+        n_te_tot = 0
+        for j in range(T):
+            _, _, X_te, y_te = tasks[j]
+            n_te_tot += len(X_te)
+            p = model.predict_proba(X_te)
+            accs.append(100.0 * np.mean((p >= 0.5).astype(np.int64) == y_te))
+            prs.append(binary_pr_auc(y_te, p))
+        us_per_flow = 1e6 * (time.perf_counter() - t_inf0) / max(1, n_te_tot)
+        q_pct = 100.0 * model.labels_queried / max(1, model.total_stream_flows)
+        print(
+            f"  {label:30s} | P={model.param_count():4d} | Slices={len(model.task_mem_norm)} | Train={train_s:4.1f}s | Inf={us_per_flow:4.2f}us | "
             f"Labels={q_pct:4.2f}% | Acc={np.mean(accs):5.2f}% | PR-AUC={np.mean(prs):.4f} | "
             f"PerTask={[round(float(a), 1) for a in accs]}",
             flush=True,

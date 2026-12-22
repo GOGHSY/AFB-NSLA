@@ -1,8 +1,8 @@
 # AFB-NSLA: Autonomous Fixed-Budget Null-Space Low-Rank Adaptation for Continual Network Intrusion Detection
 
-**Author:** Safal Kumar Shrestsha
+**Author:** Safal Kumar Shrestha
 
-Official manuscript and reproducible benchmark suite for **AFB-NSLA v3** (*Autonomous Fixed-Budget Null-Space Low-Rank Adapter*), a continual Network Intrusion Detection System (NIDS) architecture operating under strict parameter ($|\Theta| \le 8{,}000$, $<88\text{ KB}$ total footprint) and replay-buffer ($B_{\text{mem}} \le 200$) budgets.
+Official manuscript and reproducible benchmark suite for **AFB-NSLA v3** (*Autonomous Fixed-Budget Null-Space Low-Rank Adapter*), a continual Network Intrusion Detection System (NIDS) architecture operating under strict parameter ($|\Theta| \le 8{,}000$, $<105\text{ KB}$ total float32 footprint) and replay-buffer ($B_{\text{mem}} \le 200$) budgets.
 
 ---
 
@@ -10,12 +10,12 @@ Official manuscript and reproducible benchmark suite for **AFB-NSLA v3** (*Auton
 
 | Dataset | Method | Params | Acc (%) | Macro-F1 (%) | Attack TPR (%) | Mean CF (pp) | Max CF (pp) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **NSL-KDD** | DER++ ($B=200$) | 3,457 | 79.61 | 71.11 | 48.81 | 6.56 | 11.43 |
-| **NSL-KDD** | **AFB-NSLA v3** | 6,436 | **84.57** | **78.29** | **64.65** | **-0.23** | **0.39** |
-| **UNSW-NB15** | DER++ ($B=200$) | 2,625 | 90.90 | 89.99 | 89.80 | 7.83 | 19.32 |
-| **UNSW-NB15** | **AFB-NSLA v3** | 5,292 | **91.67** | **90.75** | **91.26** | **0.46** | **1.22** |
-| **CIC-IDS2017 (4-Day)** | DER++ ($B=200$) | 6,401 | 97.46 | 75.23 | 52.46 | 2.91 | 3.95 |
-| **CIC-IDS2017 (4-Day)** | **AFB-NSLA v3** | 7,872 | **98.30** | **87.29** | **97.52** | **1.43** | **2.73** |
+| **NSL-KDD** | DER++ ($B=200$) | 3,457 | 78.71 | 69.36 | 47.69 | 5.42 | 10.11 |
+| **NSL-KDD** | **AFB-NSLA v3** | 6,460 | **81.66** | **75.42** | **60.69** | **0.15** | **0.19** |
+| **UNSW-NB15** | DER++ ($B=200$) | 2,625 | 91.54 | 90.51 | 90.97 | 4.77 | 11.89 |
+| **UNSW-NB15** | **AFB-NSLA v3** | 5,316 | **91.83** | **90.69** | **92.03** | **0.68** | **1.49** |
+| **CIC-IDS2017 (4-Day)** | DER++ ($B=200$) | 6,401 | 98.81 | 86.89 | **90.50** | 1.08 | 1.80 |
+| **CIC-IDS2017 (4-Day)** | **AFB-NSLA v3** | 7,890 | **99.48** | **91.38** | 87.96 | **0.22** | **0.59** |
 
 ---
 
@@ -30,7 +30,7 @@ fb_nsla_q1_package/
 ├── paper/
 │   ├── fb_nsla_paper.pdf                 # Compiled 6-page manuscript
 │   ├── fb_nsla_paper.tex                 # LaTeX source
-│   ├── references.bib                    # 18 verified BibTeX citations
+│   ├── references.bib                    # 19 verified BibTeX citations
 │   └── fb_nsla_benchmark_report.html     # Interactive HTML benchmark summary
 └── code/
     ├── fb_nsla_v3_real.py                # Core AFB-NSLA v3 + NSL-KDD & UNSW-NB15 loaders
@@ -55,7 +55,7 @@ pip install -r requirements.txt
 
 ### 2. Datasets
 
-Download the three public NIDS benchmarks and update the file paths at the top of `code/fb_nsla_v3_real.py` and `code/test_fb_nsla_cicids2017.py`:
+Download the three public NIDS benchmarks into `data/` (or set `AFB_NSLA_DATA_DIR` / update the paths in `code/fb_nsla_v3_real.py` and `code/test_fb_nsla_cicids2017.py`):
 
 - **NSL-KDD** (`KDDTrain+.txt`, `KDDTest+.txt`): [UNB CIC NSL-KDD](https://www.unb.ca/cic/datasets/nsl.html)
 - **UNSW-NB15** (`UNSW_NB15_training-set.csv`): [UNSW Research](https://research.unsw.edu.au/projects/unsw-nb15-dataset)
@@ -70,8 +70,12 @@ python3 code/fb_nsla_v3_real.py
 # 4-day CIC-IDS2017 evaluation
 python3 code/test_fb_nsla_cicids2017.py
 
-# Full baseline suite (LwF, GPM, DER++), SOC metrics, threshold ablation & 8-task stress test
-python3 code/run_paper_experiments.py
+# Full baseline suite (Naive FT, Replay+EWC, LwF, GPM, DER++), SOC metrics, threshold & component ablations, 8-task stress test
+python code/run_paper_experiments.py --part nsl_unsw
+python code/run_paper_experiments.py --part cic
+python code/run_paper_experiments.py --part stress
+python code/run_paper_experiments.py --part ablation
+python code/run_paper_experiments.py --part comp_ablation
 
 # Multi-seed stability
 python3 code/run_multiseed_stability.py

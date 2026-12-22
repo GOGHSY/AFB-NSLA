@@ -308,20 +308,20 @@ ol.refs li {
   <header class="hero">
     <h1>Null-space isolation eliminates catastrophic forgetting under fixed model budgets</h1>
     <p class="deck">
-      AFB-NSLA v3 pairs a frozen Task-1 backbone with a nonlinear ReLU residual pool, per-slice Adam heads, and a chronological cosine + confidence lock (&tau;<sub>lock</sub> = 0.88, <var>p<sub>j</sub></var> &ge; 0.85) with centered attack-subspace routing, cutting mean forgetting to &minus;0.20 pp on NSL-KDD, 0.46 pp on UNSW-NB15, and 1.43 pp on 4-day CIC-IDS2017 (with 0.7295 Attack PR-AUC vs. 0.5410 for Replay + EWC) under an 8,000-parameter cap.
+      AFB-NSLA v3 pairs a frozen Task-0 backbone with a nonlinear ReLU residual pool (centered attack-only null-space projection, per-slice adapter bias, and full rank allocation), per-slice Adam heads, and a chronological cosine + confidence lock (&tau;<sub>lock</sub> = 0.88, <var>p<sub>j</sub></var> &ge; 0.85) with centered attack-subspace routing, cutting mean forgetting to 0.15 pp on NSL-KDD, 0.68 pp on UNSW-NB15, and 0.22 pp on 4-day CIC-IDS2017 (with 0.9126 Attack PR-AUC vs. 0.7540 for class-stratified DER++ and 0.8154 for Replay + EWC) under an 8,000-parameter cap and strict Task-0-only normalization.
     </p>
     <div class="hero-metrics">
       <div>
-        <div class="metric-val">&minus;0.20 pp</div>
-        <div class="metric-lbl">Mean CF on 4-task NSL-KDD (down from 12.18 pp for Replay + EWC and 15.08 pp for Naive FT)</div>
+        <div class="metric-val">0.15 pp</div>
+        <div class="metric-lbl">Mean CF on 4-task NSL-KDD (down from 5.42 pp for DER++, 6.50 pp for Replay + EWC, and 29.20 pp for Naive FT)</div>
       </div>
       <div>
-        <div class="metric-val">91.67%</div>
-        <div class="metric-lbl">Final accuracy on 4-task UNSW-NB15 (0.9815 PR-AUC, 0.46 pp Mean CF)</div>
+        <div class="metric-val">99.48%</div>
+        <div class="metric-lbl">Final accuracy on 4-day CIC-IDS2017 (0.9126 PR-AUC, 91.38% Macro-F1, 0.22 pp Mean CF)</div>
       </div>
       <div>
-        <div class="metric-val">84.34%</div>
-        <div class="metric-lbl">Final accuracy on 4-task NSL-KDD (+10.83 pp over Replay + EWC, 6,436 params)</div>
+        <div class="metric-val">91.83%</div>
+        <div class="metric-lbl">Final accuracy on 4-task UNSW-NB15 (0.68 pp Mean CF vs. 4.77 pp for DER++, 5,316 params)</div>
       </div>
     </div>
   </header>
@@ -359,93 +359,78 @@ ol.refs li {
 
   <section class="sec-s">
     <figure>
-      <div class="fig-title">AFB-NSLA v3 cuts mean catastrophic forgetting below 0.60 pp across synthetic and real NIDS benchmarks</div>
-      <svg viewBox="0 0 680 492" width="100%" role="img" aria-label="Grouped horizontal bar chart comparing Mean Catastrophic Forgetting in percentage points across 8-Task Overlapping, Real NSL-KDD, and Real UNSW-NB15.">
+      <div class="fig-title">AFB-NSLA v3 cuts mean catastrophic forgetting below 0.70 pp across all real NIDS benchmarks</div>
+      <svg viewBox="0 0 680 492" width="100%" role="img" aria-label="Grouped horizontal bar chart comparing Mean Catastrophic Forgetting in percentage points across Real NSL-KDD, Real UNSW-NB15, and 4-Day CIC-IDS2017.">
         <rect x="0" y="0" width="680" height="492" fill="#FFFFFF"/>
         <!-- Legend -->
         <rect x="190" y="14" width="12" height="12" fill="#2563EB"/>
-        <text x="208" y="25" font-size="13" fill="#111827">AFB-NSLA (Proposed)</text>
-        <rect x="355" y="14" width="12" height="12" fill="#0D9488"/>
-        <text x="373" y="25" font-size="13" fill="#111827">Replay + EWC</text>
-        <rect x="485" y="14" width="12" height="12" fill="#9CA3AF"/>
-        <text x="503" y="25" font-size="13" fill="#111827">Naive Fine-Tuning</text>
+        <text x="208" y="25" font-size="13" fill="#111827">AFB-NSLA v3 (Proposed)</text>
+        <rect x="375" y="14" width="12" height="12" fill="#0D9488"/>
+        <text x="393" y="25" font-size="13" fill="#111827">DER++ (B=200)</text>
+        <rect x="505" y="14" width="12" height="12" fill="#9CA3AF"/>
+        <text x="523" y="25" font-size="13" fill="#111827">Naive Fine-Tuning</text>
 
-        <!-- X-axis scale: 0 pp to 18 pp -> x from 232 to 610 (21 px per pp, 0 pp at x=232) -->
+        <!-- X-axis scale: 0 pp to 30 pp -> x from 232 to 610 (12.6 px per pp, 0 pp at x=232) -->
         <!-- Gridlines -->
         <line x1="232" y1="44" x2="232" y2="437" stroke="#111827" stroke-width="1.2"/>
-        <line x1="337" y1="44" x2="337" y2="437" stroke="#E5E7EB" stroke-width="1"/>
-        <line x1="442" y1="44" x2="442" y2="437" stroke="#E5E7EB" stroke-width="1"/>
-        <line x1="547" y1="44" x2="547" y2="437" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="358" y1="44" x2="358" y2="437" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="484" y1="44" x2="484" y2="437" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="610" y1="44" x2="610" y2="437" stroke="#E5E7EB" stroke-width="1"/>
 
         <!-- X-axis ticks -->
         <text x="232" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">0 pp</text>
-        <text x="337" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">5 pp</text>
-        <text x="442" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">10 pp</text>
-        <text x="547" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">15 pp</text>
+        <text x="358" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">10 pp</text>
+        <text x="484" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">20 pp</text>
+        <text x="610" y="458" text-anchor="middle" font-size="12" class="mono" fill="#4B5563">30 pp</text>
         <text x="400" y="482" text-anchor="middle" font-size="12" fill="#4B5563">Mean catastrophic forgetting (percentage points, lower is better)</text>
 
-        <!-- Group 1: 8-Task Overlapping (0.09, 0.23, 0.29) -->
-        <text x="176" y="88" text-anchor="end" font-size="14" font-weight="600" fill="#111827">8-Task Overlapping</text>
-        <g class="bar-group"><title>AFB-NSLA v2: 0.09 pp</title>
-          <rect class="bar-mark" x="232" y="58" width="3" height="18" fill="#2563EB"/>
-          <text x="242" y="72" font-size="13" class="mono" fill="#1D4ED8">0.09 pp</text>
+        <!-- Group 1: Real NSL-KDD (0.15, 5.42, 29.20) -->
+        <text x="176" y="128" text-anchor="end" font-size="14" font-weight="600" fill="#111827">Real NSL-KDD</text>
+        <g class="bar-group"><title>AFB-NSLA v3: 0.15 pp</title>
+          <rect class="bar-mark" x="232" y="98" width="2" height="18" fill="#2563EB"/>
+          <text x="240" y="112" font-size="13" class="mono" fill="#1D4ED8">0.15 pp</text>
         </g>
-        <g class="bar-group"><title>Replay + EWC: 0.23 pp</title>
-          <rect class="bar-mark" x="232" y="80" width="5" height="18" fill="#0D9488"/>
-          <text x="244" y="94" font-size="13" class="mono" fill="#0F766E">0.23 pp</text>
+        <g class="bar-group"><title>DER++ (B=200): 5.42 pp</title>
+          <rect class="bar-mark" x="232" y="120" width="68.3" height="18" fill="#0D9488"/>
+          <text x="308" y="134" font-size="13" class="mono" fill="#0F766E">5.42 pp</text>
         </g>
-        <g class="bar-group"><title>Naive Fine-Tuning: 0.29 pp</title>
-          <rect class="bar-mark" x="232" y="102" width="6" height="18" fill="#9CA3AF"/>
-          <text x="245" y="116" font-size="13" class="mono" fill="#4B5563">0.29 pp</text>
-        </g>
-
-        <!-- Group 2: Real NSL-KDD (0.59, 12.18, 15.08) -->
-        <text x="176" y="190" text-anchor="end" font-size="14" font-weight="600" fill="#111827">Real NSL-KDD</text>
-        <g class="bar-group"><title>AFB-NSLA v3: -0.20 pp (backward gain)</title>
-          <rect class="bar-mark" x="227.8" y="160" width="4.2" height="18" fill="#2563EB"/>
-          <text x="240" y="174" font-size="13" class="mono" fill="#1D4ED8">−0.20 pp (gain)</text>
-        </g>
-        <g class="bar-group"><title>Replay + EWC: 12.18 pp</title>
-          <rect class="bar-mark" x="232" y="182" width="255.8" height="18" fill="#0D9488"/>
-          <text x="496" y="196" font-size="13" class="mono" fill="#0F766E">12.18 pp</text>
-        </g>
-        <g class="bar-group"><title>Naive Fine-Tuning: 15.08 pp</title>
-          <rect class="bar-mark" x="232" y="204" width="316.7" height="18" fill="#9CA3AF"/>
-          <text x="557" y="218" font-size="13" class="mono" fill="#4B5563">15.08 pp</text>
+        <g class="bar-group"><title>Naive Fine-Tuning: 29.20 pp</title>
+          <rect class="bar-mark" x="232" y="142" width="367.9" height="18" fill="#9CA3AF"/>
+          <text x="606" y="156" font-size="13" class="mono" fill="#4B5563">29.20 pp</text>
         </g>
 
-        <!-- Group 3: Real UNSW-NB15 (0.54, 12.79, 12.72) -->
-        <text x="176" y="292" text-anchor="end" font-size="14" font-weight="600" fill="#111827">Real UNSW-NB15</text>
-        <g class="bar-group"><title>AFB-NSLA v3: 0.46 pp</title>
-          <rect class="bar-mark" x="232" y="262" width="9.7" height="18" fill="#2563EB"/>
-          <text x="250" y="276" font-size="13" class="mono" fill="#1D4ED8">0.46 pp</text>
+        <!-- Group 2: Real UNSW-NB15 (0.68, 4.77, 25.69) -->
+        <text x="176" y="254" text-anchor="end" font-size="14" font-weight="600" fill="#111827">Real UNSW-NB15</text>
+        <g class="bar-group"><title>AFB-NSLA v3: 0.68 pp</title>
+          <rect class="bar-mark" x="232" y="224" width="8.6" height="18" fill="#2563EB"/>
+          <text x="248" y="238" font-size="13" class="mono" fill="#1D4ED8">0.68 pp</text>
         </g>
-        <g class="bar-group"><title>Replay + EWC: 12.79 pp</title>
-          <rect class="bar-mark" x="232" y="284" width="268.6" height="18" fill="#0D9488"/>
-          <text x="509" y="298" font-size="13" class="mono" fill="#0F766E">12.79 pp</text>
+        <g class="bar-group"><title>DER++ (B=200): 4.77 pp</title>
+          <rect class="bar-mark" x="232" y="246" width="60.1" height="18" fill="#0D9488"/>
+          <text x="300" y="260" font-size="13" class="mono" fill="#0F766E">4.77 pp</text>
         </g>
-        <g class="bar-group"><title>Naive Fine-Tuning: 12.72 pp</title>
-          <rect class="bar-mark" x="232" y="306" width="267.1" height="18" fill="#9CA3AF"/>
-          <text x="507" y="320" font-size="13" class="mono" fill="#4B5563">12.72 pp</text>
+        <g class="bar-group"><title>Naive Fine-Tuning: 25.69 pp</title>
+          <rect class="bar-mark" x="232" y="268" width="323.7" height="18" fill="#9CA3AF"/>
+          <text x="562" y="282" font-size="13" class="mono" fill="#4B5563">25.69 pp</text>
         </g>
 
-        <!-- Group 4: 4-Day CIC-IDS2017 (1.43, 2.65, 6.23) -->
-        <text x="176" y="394" text-anchor="end" font-size="14" font-weight="600" fill="#111827">4-Day CIC-IDS2017</text>
-        <g class="bar-group"><title>AFB-NSLA v3: 1.43 pp</title>
-          <rect class="bar-mark" x="232" y="364" width="30.0" height="18" fill="#2563EB"/>
-          <text x="270" y="378" font-size="13" class="mono" fill="#1D4ED8">1.43 pp</text>
+        <!-- Group 3: 4-Day CIC-IDS2017 (0.22, 1.08, 1.69) -->
+        <text x="176" y="380" text-anchor="end" font-size="14" font-weight="600" fill="#111827">4-Day CIC-IDS2017</text>
+        <g class="bar-group"><title>AFB-NSLA v3: 0.22 pp</title>
+          <rect class="bar-mark" x="232" y="350" width="2.8" height="18" fill="#2563EB"/>
+          <text x="242" y="364" font-size="13" class="mono" fill="#1D4ED8">0.22 pp</text>
         </g>
-        <g class="bar-group"><title>Replay + EWC: 2.65 pp</title>
-          <rect class="bar-mark" x="232" y="386" width="55.7" height="18" fill="#0D9488"/>
-          <text x="295" y="400" font-size="13" class="mono" fill="#0F766E">2.65 pp</text>
+        <g class="bar-group"><title>DER++ (B=200): 1.08 pp</title>
+          <rect class="bar-mark" x="232" y="372" width="13.6" height="18" fill="#0D9488"/>
+          <text x="253" y="386" font-size="13" class="mono" fill="#0F766E">1.08 pp</text>
         </g>
-        <g class="bar-group"><title>Naive Fine-Tuning: 6.23 pp</title>
-          <rect class="bar-mark" x="232" y="408" width="130.8" height="18" fill="#9CA3AF"/>
-          <text x="371" y="422" font-size="13" class="mono" fill="#4B5563">6.23 pp</text>
+        <g class="bar-group"><title>Naive Fine-Tuning: 1.69 pp</title>
+          <rect class="bar-mark" x="232" y="394" width="21.3" height="18" fill="#9CA3AF"/>
+          <text x="261" y="408" font-size="13" class="mono" fill="#4B5563">1.69 pp</text>
         </g>
       </svg>
       <figcaption>
-        Mean Catastrophic Forgetting (pp) across all prior tasks after training on the final task (v2 on 8-Task Overlapping; v3 on NSL-KDD and UNSW-NB15). Source: Sandbox benchmark runs on synthetic 8-task stream, NSL-KDD (148,517 rows), UNSW-NB15 (175,341 rows), and 4-day CIC-IDS2017 (489,025 rows).
+        Mean Catastrophic Forgetting (pp) across all prior tasks after training on the final task under Task-0-only normalization and class-stratified replay. Source: Verified benchmark runs on NSL-KDD (148,517 rows), UNSW-NB15 (175,341 rows), and 4-day CIC-IDS2017 (480,000 stratified rows).
       </figcaption>
     </figure>
   </section>
@@ -470,128 +455,112 @@ ol.refs li {
         </thead>
         <tbody>
           <tr>
-            <td>8-Task Overlapping · Naive Fine-Tuning</td>
-            <td class="num">6,337 / 7,000</td>
-            <td class="num">99.65%</td>
-            <td class="num">0.9999</td>
-            <td class="num">0.29 pp</td>
-            <td class="num">0.80 pp</td>
+            <td>NSL-KDD (148.5k rows) &middot; Naive Fine-Tuning</td>
+            <td class="num">3,457 / 8,000</td>
+            <td class="num">58.48%</td>
+            <td class="num">0.6951</td>
+            <td class="num">29.20 pp</td>
+            <td class="num">56.76 pp</td>
           </tr>
           <tr>
-            <td>8-Task Overlapping · Replay + EWC</td>
-            <td class="num">6,337 / 7,000</td>
-            <td class="num">99.75%</td>
-            <td class="num">0.9999</td>
-            <td class="num">0.23 pp</td>
-            <td class="num">0.60 pp</td>
+            <td>NSL-KDD (148.5k rows) &middot; Replay + EWC</td>
+            <td class="num">3,457 / 8,000</td>
+            <td class="num">75.81%</td>
+            <td class="num">0.7374</td>
+            <td class="num">6.50 pp</td>
+            <td class="num">7.82 pp</td>
+          </tr>
+          <tr>
+            <td>NSL-KDD (148.5k rows) &middot; DER++ (B = 200)</td>
+            <td class="num">3,457 / 8,000</td>
+            <td class="num">78.71%</td>
+            <td class="num">0.7538</td>
+            <td class="num">5.42 pp</td>
+            <td class="num">10.11 pp</td>
           </tr>
           <tr class="highlight">
-            <td class="accent">8-Task Overlapping · AFB-NSLA v2</td>
-            <td class="num">4,481 / 7,000</td>
-            <td class="num">99.55%</td>
-            <td class="num">0.9913</td>
-            <td class="num">0.09 pp</td>
-            <td class="num">0.60 pp</td>
+            <td class="accent">NSL-KDD (148.5k rows) &middot; AFB-NSLA v3 (Centered + Lock)</td>
+            <td class="num">6,460 / 8,000</td>
+            <td class="num">81.66%</td>
+            <td class="num">0.7709</td>
+            <td class="num">0.15 pp</td>
+            <td class="num">0.19 pp</td>
           </tr>
           <tr>
-            <td>NSL-KDD (148.5k rows) · Naive Fine-Tuning</td>
-            <td class="num">7,617 / 8,000</td>
-            <td class="num">71.05%</td>
-            <td class="num">0.8341</td>
-            <td class="num">15.08 pp</td>
-            <td class="num">20.68 pp</td>
+            <td>UNSW-NB15 (175.3k rows) &middot; Naive Fine-Tuning</td>
+            <td class="num">2,625 / 8,000</td>
+            <td class="num">77.46%</td>
+            <td class="num">0.9709</td>
+            <td class="num">25.69 pp</td>
+            <td class="num">41.05 pp</td>
           </tr>
           <tr>
-            <td>NSL-KDD (148.5k rows) · Replay + EWC</td>
-            <td class="num">7,617 / 8,000</td>
-            <td class="num">73.51%</td>
-            <td class="num">0.8284</td>
-            <td class="num">12.18 pp</td>
-            <td class="num">15.90 pp</td>
+            <td>UNSW-NB15 (175.3k rows) &middot; Replay + EWC</td>
+            <td class="num">2,625 / 8,000</td>
+            <td class="num">89.35%</td>
+            <td class="num">0.9881</td>
+            <td class="num">9.96 pp</td>
+            <td class="num">22.17 pp</td>
           </tr>
           <tr>
-            <td>NSL-KDD (148.5k rows) · AFB-NSLA (v2 + Attack-Lock)</td>
-            <td class="num">6,241 / 8,000</td>
-            <td class="num">80.58%</td>
-            <td class="num">0.7717</td>
-            <td class="num">3.18 pp</td>
-            <td class="num">6.75 pp</td>
+            <td>UNSW-NB15 (175.3k rows) &middot; DER++ (B = 200)</td>
+            <td class="num">2,625 / 8,000</td>
+            <td class="num">91.54%</td>
+            <td class="num">0.9853</td>
+            <td class="num">4.77 pp</td>
+            <td class="num">11.89 pp</td>
           </tr>
           <tr class="highlight">
-            <td class="accent">NSL-KDD (148.5k rows) · AFB-NSLA v3 (Centered + Lock)</td>
-            <td class="num">6,436 / 8,000</td>
-            <td class="num">84.34%</td>
-            <td class="num">0.7896</td>
-            <td class="num">&minus;0.20 pp</td>
-            <td class="num">0.45 pp</td>
+            <td class="accent">UNSW-NB15 (175.3k rows) &middot; AFB-NSLA v3 (Centered + Lock)</td>
+            <td class="num">5,316 / 8,000</td>
+            <td class="num">91.83%</td>
+            <td class="num">0.9811</td>
+            <td class="num">0.68 pp</td>
+            <td class="num">1.49 pp</td>
           </tr>
           <tr>
-            <td>UNSW-NB15 (175.3k rows) · Naive Fine-Tuning</td>
-            <td class="num">6,785 / 8,000</td>
-            <td class="num">86.77%</td>
-            <td class="num">0.9842</td>
-            <td class="num">12.72 pp</td>
-            <td class="num">20.14 pp</td>
-          </tr>
-          <tr>
-            <td>UNSW-NB15 (175.3k rows) · Replay + EWC</td>
-            <td class="num">6,785 / 8,000</td>
-            <td class="num">86.89%</td>
-            <td class="num">0.9863</td>
-            <td class="num">12.79 pp</td>
-            <td class="num">25.66 pp</td>
-          </tr>
-          <tr>
-            <td>UNSW-NB15 (175.3k rows) · AFB-NSLA (v2 + Attack-Lock)</td>
-            <td class="num">5,097 / 8,000</td>
-            <td class="num">88.21%</td>
-            <td class="num">0.9579</td>
-            <td class="num">&minus;0.39 pp</td>
-            <td class="num">2.19 pp</td>
-          </tr>
-          <tr class="highlight">
-            <td class="accent">UNSW-NB15 (175.3k rows) · AFB-NSLA v3 (Centered + Lock)</td>
-            <td class="num">5,292 / 8,000</td>
-            <td class="num">91.67%</td>
-            <td class="num">0.9815</td>
-            <td class="num">0.46 pp</td>
-            <td class="num">1.22 pp</td>
-          </tr>
-          <tr>
-            <td>CIC-IDS2017 (489.0k rows) · Naive Fine-Tuning</td>
+            <td>CIC-IDS2017 (480.0k rows) &middot; Naive Fine-Tuning</td>
             <td class="num">6,401 / 8,000</td>
-            <td class="num">95.12%</td>
-            <td class="num">0.3131</td>
-            <td class="num">6.23 pp</td>
-            <td class="num">13.00 pp</td>
+            <td class="num">98.55%</td>
+            <td class="num">0.3258</td>
+            <td class="num">1.69 pp</td>
+            <td class="num">3.32 pp</td>
           </tr>
           <tr>
-            <td>CIC-IDS2017 (489.0k rows) · Replay + EWC</td>
+            <td>CIC-IDS2017 (480.0k rows) &middot; Replay + EWC</td>
             <td class="num">6,401 / 8,000</td>
-            <td class="num">97.80%</td>
-            <td class="num">0.5410</td>
-            <td class="num">2.65 pp</td>
-            <td class="num">4.47 pp</td>
+            <td class="num">99.71%</td>
+            <td class="num">0.8154</td>
+            <td class="num">&minus;0.34 pp</td>
+            <td class="num">0.03 pp</td>
+          </tr>
+          <tr>
+            <td>CIC-IDS2017 (480.0k rows) &middot; DER++ (B = 200)</td>
+            <td class="num">6,401 / 8,000</td>
+            <td class="num">98.81%</td>
+            <td class="num">0.7540</td>
+            <td class="num">1.08 pp</td>
+            <td class="num">1.80 pp</td>
           </tr>
           <tr class="highlight">
-            <td class="accent">CIC-IDS2017 (489.0k rows) · AFB-NSLA v3 (Centered + Lock)</td>
-            <td class="num">7,872 / 8,000</td>
-            <td class="num">98.30%</td>
-            <td class="num">0.7295</td>
-            <td class="num">1.43 pp</td>
-            <td class="num">2.73 pp</td>
+            <td class="accent">CIC-IDS2017 (480.0k rows) &middot; AFB-NSLA v3 (Centered + Lock)</td>
+            <td class="num">7,890 / 8,000</td>
+            <td class="num">99.48%</td>
+            <td class="num">0.9126</td>
+            <td class="num">0.22 pp</td>
+            <td class="num">0.59 pp</td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <div class="pullquote">
-      Adding centered attack-subspace routing and a chronological cosine + confidence lock (&tau; = 0.88, p<sub>j</sub> &ge; 0.85) pushed UNSW-NB15 accuracy to 91.67% (0.9815 PR-AUC) and turned NSL-KDD forgetting into net positive backward transfer (&minus;0.20 pp Mean CF).
+      Adding centered attack-only null-space projection, per-slice adapter bias, full rank utilization, centered attack-subspace routing, and a chronological cosine + confidence lock (&tau; = 0.88, p<sub>j</sub> &ge; 0.85) raised accuracy to 81.66% (NSL-KDD, 75.42% F1), 91.83% (UNSW-NB15), and 99.48% (CIC-IDS2017, 0.9126 PR-AUC) while keeping Mean CF &le; 0.68 pp.
     </div>
 
     <h3>Multi-seed stability (mean &plusmn; std)</h3>
     <p>
-      Across 5 random seeds on NSL-KDD and UNSW-NB15 and 3 seeds on 4-day CIC-IDS2017, AFB-NSLA v3 preserves tight variance: <strong>83.78 &plusmn; 0.40%</strong> accuracy (0.7599 &plusmn; 0.0303 PR-AUC, &minus;0.54 &plusmn; 0.62 pp Mean CF) on NSL-KDD, <strong>90.46 &plusmn; 1.25%</strong> accuracy (0.9766 &plusmn; 0.0067 PR-AUC, 0.79 &plusmn; 0.45 pp Mean CF) on UNSW-NB15, and <strong>98.63 &plusmn; 0.47%</strong> accuracy (0.7647 &plusmn; 0.0319 PR-AUC, 1.14 &plusmn; 0.42 pp Mean CF) on CIC-IDS2017.
+      Across 5 random seeds on NSL-KDD and UNSW-NB15 and 3 seeds on 4-day CIC-IDS2017, AFB-NSLA v3 preserves tight variance: <strong>83.33 &plusmn; 0.94%</strong> accuracy (0.7364 &plusmn; 0.0183 PR-AUC, &minus;0.02 &plusmn; 0.23 pp Mean CF) on NSL-KDD, <strong>90.40 &plusmn; 0.85%</strong> accuracy (0.9775 &plusmn; 0.0051 PR-AUC, 0.69 &plusmn; 0.13 pp Mean CF) on UNSW-NB15, and <strong>99.22 &plusmn; 0.19%</strong> accuracy (0.9266 &plusmn; 0.0114 PR-AUC, 0.43 &plusmn; 0.15 pp Mean CF) on CIC-IDS2017.
     </p>
   </section>
 

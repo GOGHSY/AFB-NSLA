@@ -62,6 +62,8 @@ class SOULBaseMLP(CLBaselineMLP):
 
                 if self.U1.shape[1] > 0:
                     grads["W1"] = self.P1 @ grads["W1"]
+                if self.Uh.shape[1] > 0:
+                    grads["Wh"] = self.Ph @ grads["Wh"]
 
                 for k, param in [("W1", self.W1), ("b1", self.b1), ("Wh", self.Wh), ("bh", self.bh)]:
                     g = np.clip(grads[k], -5.0, 5.0)
@@ -69,24 +71,12 @@ class SOULBaseMLP(CLBaselineMLP):
                     v[k] = 0.999 * v[k] + 0.001 * (g ** 2)
                     param -= lr * (m[k] / (1.0 - 0.9 ** step)) / (np.sqrt(v[k] / (1.0 - 0.999 ** step)) + 1e-8)
 
-        # Update GPM subspace + bounded B=200 replay buffer
+        # Update 2-layer GPM subspace + class-stratified bounded B=200 replay buffer
         sub = rng.choice(len(X), min(256, len(X)), replace=False)
-        Xs = X[sub].T
-        X_res = Xs - self.U1 @ (self.U1.T @ Xs) if self.U1.shape[1] > 0 else Xs
-        U_new, S_new, _ = np.linalg.svd(X_res, full_matrices=False)
-        tot = np.sum(S_new ** 2)
-        max_cols = max(0, self.in_dim - 10)
-        if tot > 1e-8 and self.U1.shape[1] < max_cols:
-            cum = np.cumsum(S_new ** 2) / tot
-            k = min(int(np.searchsorted(cum, 0.80)) + 1, max_cols - self.U1.shape[1])
-            if k > 0:
-                self.U1, _ = np.linalg.qr(np.hstack([self.U1, U_new[:, :k]]))
-        self.P1 = np.eye(self.in_dim) - self.U1 @ self.U1.T
-
-        cap = self.b_mem // 4
-        sel = rng.choice(len(X), min(cap, len(X)), replace=False)
-        self.mem_x.append(X[sel])
-        self.mem_y.append(y[sel])
+        self.U1, self.P1 = self._grow_subspace(self.U1, X[sub].T, min_free=min(10, self.in_dim // 4))
+        _, _, h_sub = self._logits(X[sub])
+        self.Uh, self.Ph = self._grow_subspace(self.Uh, h_sub.T, min_free=min(10, self.hid_dim // 4))
+        self._update_replay_buffer(rng, X, y, store_logits=False)
 
 
 def paired_t_pvalue(diffs):
@@ -157,7 +147,7 @@ def run_paired_significance():
                 R = np.zeros((T, T))
                 for t in range(T):
                     X_tr, y_tr, _, _ = tasks[t]
-                    if is_n: mod.fit_task(t, X_tr, y_tr, rank_alloc=6, epochs=25, lr=0.008)
+                    if is_n: mod.fit_task(t, X_tr, y_tr, rank_alloc=8, epochs=25, lr=0.008)
                     else: mod.fit_task(t, X_tr, y_tr, epochs=25, lr=0.008)
                     for j in range(t + 1):
                         _, _, X_te, y_te = tasks[j]
@@ -173,7 +163,7 @@ def run_paired_significance():
         mc, sc, tc, pc = paired_t_pvalue(d_cf)
         print(
             f"{dname:10s} | Acc: NSLA={np.mean(acc_nsla):.2f} vs DER++={np.mean(acc_der):.2f}% "
-            f"(diff=+{ma:.2f}+/-{sa:.2f} pp, t={ta:.2f}, p={pa:.5f}) | "
+            f"(diff={ma:+.2f}+/-{sa:.2f} pp, t={ta:.2f}, p={pa:.5f}) | "
             f"CF Reduction: DER++={np.mean(cf_der):.2f} vs NSLA={np.mean(cf_nsla):.2f} pp "
             f"(diff={mc:.2f}+/-{sc:.2f} pp, t={tc:.2f}, p={pc:.5f})",
             flush=True,

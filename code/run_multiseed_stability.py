@@ -23,7 +23,8 @@ def eval_dataset(name, loader_fn, seeds, r_max=24, **loader_kw):
         prs = []
         for t in range(T):
             X_tr, y_tr, _, _ = tasks[t]
-            model.fit_task(t, X_tr, y_tr, rank_alloc=6, epochs=25, lr=0.008)
+            ra = 6 if in_dim == 78 else 8
+            model.fit_task(t, X_tr, y_tr, rank_alloc=ra, epochs=25, lr=0.008)
             accs, prs = [], []
             for j in range(t + 1):
                 _, _, X_te, y_te = tasks[j]

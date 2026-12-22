@@ -21,7 +21,7 @@ def eval_model(model, tasks, is_nsla=False):
     for t in range(T):
         X_tr, y_tr, _, _ = tasks[t]
         if is_nsla:
-            model.fit_task(t, X_tr, y_tr, rank_alloc=6, epochs=25, lr=0.008)
+            model.fit_task(t, X_tr, y_tr, rank_alloc=8, epochs=25, lr=0.008)
         else:
             model.fit_task(t, X_tr, y_tr, epochs=25, lr=0.008)
         for j in range(t + 1):

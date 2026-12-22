@@ -11,8 +11,27 @@ Key Upgrades for CF = 0.00 pp & Higher CL Accuracy:
     or Task-0's frozen high-confidence manifold is permanently locked to that task.
 """
 
+import os
+from pathlib import Path
 import numpy as np
 import pandas as pd
+
+
+def resolve_data_file(rel_subpath):
+    """Resolve dataset path via AFB_NSLA_DATA_DIR, repo data/, or legacy artifacts/."""
+    candidates = []
+    env_dir = os.environ.get("AFB_NSLA_DATA_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir) / rel_subpath)
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates.append(repo_root / "data" / rel_subpath)
+    candidates.append(Path("artifacts/file_generation/ttl=63d/intermediate") / rel_subpath)
+    for p in candidates:
+        if p.exists():
+            return str(p)
+    raise FileNotFoundError(
+        f"Dataset file '{rel_subpath}' not found. Checked: {[str(c) for c in candidates]}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -26,8 +45,8 @@ U2R_ATTACKS = {"buffer_overflow", "loadmodule", "perl", "rootkit", "httptunnel",
 
 def load_nsl_kdd(seed=42):
     rng = np.random.default_rng(seed)
-    df_tr = pd.read_csv("artifacts/file_generation/ttl=63d/intermediate/nsl_kdd/KDDTrain+.txt", header=None)
-    df_te = pd.read_csv("artifacts/file_generation/ttl=63d/intermediate/nsl_kdd/KDDTest+.txt", header=None)
+    df_tr = pd.read_csv(resolve_data_file("nsl_kdd/KDDTrain+.txt"), header=None)
+    df_te = pd.read_csv(resolve_data_file("nsl_kdd/KDDTest+.txt"), header=None)
     num_cols = [c for c in range(41) if c not in [1, 2, 3]]
     protos = sorted(df_tr[1].unique())
     flags = sorted(df_tr[3].unique())
@@ -39,12 +58,10 @@ def load_nsl_kdd(seed=42):
         return np.hstack([Xn, Xp, Xf])
 
     X_tr, X_te = feat(df_tr), feat(df_te)
-    for col in [0, 3, 4]:
+    # Columns 0, 1, 2 in num_cols correspond to duration, src_bytes, dst_bytes
+    for col in [0, 1, 2]:
         X_tr[:, col] = np.log1p(np.maximum(0.0, X_tr[:, col]))
         X_te[:, col] = np.log1p(np.maximum(0.0, X_te[:, col]))
-    mean, std = X_tr.mean(0, keepdims=True), np.maximum(X_tr.std(0, keepdims=True), 1e-6)
-    X_tr = np.clip((X_tr - mean) / std, -10.0, 10.0)
-    X_te = np.clip((X_te - mean) / std, -10.0, 10.0)
 
     y_tr_l = df_tr[41].astype(str).str.strip().to_numpy()
     y_te_l = df_te[41].astype(str).str.strip().to_numpy()
@@ -53,39 +70,63 @@ def load_nsl_kdd(seed=42):
     rng.shuffle(n_tr); rng.shuffle(n_te)
     sp_tr, sp_te = np.array_split(n_tr, 4), np.array_split(n_te, 4)
 
-    tasks = []
+    raw_tasks = []
     for t, fam in enumerate([DOS_ATTACKS, PROBE_ATTACKS, R2L_ATTACKS, U2R_ATTACKS]):
         tr_i = np.concatenate([sp_tr[t], np.where(np.isin(y_tr_l, list(fam)))[0]])
         te_i = np.concatenate([sp_te[t], np.where(np.isin(y_te_l, list(fam)))[0]])
         rng.shuffle(tr_i); rng.shuffle(te_i)
-        tasks.append((X_tr[tr_i], (y_tr_l[tr_i] != "normal").astype(np.int64),
-                      X_te[te_i], (y_te_l[te_i] != "normal").astype(np.int64)))
+        raw_tasks.append((X_tr[tr_i], (y_tr_l[tr_i] != "normal").astype(np.int64),
+                          X_te[te_i], (y_te_l[te_i] != "normal").astype(np.int64)))
+
+    # Fit normalization strictly on Task-0 training split (no future/test leakage)
+    mean = raw_tasks[0][0].mean(0, keepdims=True)
+    std = np.maximum(raw_tasks[0][0].std(0, keepdims=True), 1e-6)
+    tasks = []
+    for Xtr_t, ytr_t, Xte_t, yte_t in raw_tasks:
+        tasks.append((
+            np.clip((Xtr_t - mean) / std, -10.0, 10.0), ytr_t,
+            np.clip((Xte_t - mean) / std, -10.0, 10.0), yte_t,
+        ))
     return tasks, X_tr.shape[1]
 
 
 def load_unsw_nb15(seed=42):
     rng = np.random.default_rng(seed)
-    df = pd.read_csv("artifacts/file_generation/ttl=63d/intermediate/unsw_nb15/UNSW_NB15_training-set.csv")
+    df = pd.read_csv(resolve_data_file("unsw_nb15/UNSW_NB15_training-set.csv"))
     df.replace([np.inf, -np.inf], np.nan, inplace=True)
     df.dropna(inplace=True)
     y_cat = df["attack_cat"].astype(str).str.strip().to_numpy()
     X_all = df.drop(columns=["id", "label", "attack_cat"], errors="ignore").select_dtypes(include=[np.number]).to_numpy(dtype=np.float64)
-    skewed = np.abs(X_all).max(axis=0) > 100.0
-    X_all[:, skewed] = np.log1p(np.maximum(0.0, X_all[:, skewed]))
-    mean, std = X_all.mean(0, keepdims=True), np.maximum(X_all.std(0, keepdims=True), 1e-6)
-    X_all = np.clip((X_all - mean) / std, -10.0, 10.0)
 
     n_idx = np.where(y_cat == "Normal")[0]
     rng.shuffle(n_idx)
     sp = np.array_split(n_idx, 4)
     fams = [{"Generic"}, {"Exploits", "DoS"}, {"Fuzzers", "Reconnaissance"}, {"Analysis", "Backdoor", "Shellcode", "Worms"}]
-    tasks = []
+    raw_tasks = []
     for t, fam in enumerate(fams):
         idx = np.concatenate([sp[t], np.where(np.isin(y_cat, list(fam)))[0]])
         rng.shuffle(idx)
         X, y = X_all[idx], (y_cat[idx] != "Normal").astype(np.int64)
         s = int(0.8 * len(X))
-        tasks.append((X[:s], y[:s], X[s:], y[s:]))
+        raw_tasks.append((X[:s].copy(), y[:s], X[s:].copy(), y[s:]))
+
+    # Fit log1p mask and normalization strictly on Task-0 training split
+    X0 = raw_tasks[0][0]
+    skewed = np.abs(X0).max(axis=0) > 100.0
+    for i in range(len(raw_tasks)):
+        Xtr_t, ytr_t, Xte_t, yte_t = raw_tasks[i]
+        Xtr_t[:, skewed] = np.log1p(np.maximum(0.0, Xtr_t[:, skewed]))
+        Xte_t[:, skewed] = np.log1p(np.maximum(0.0, Xte_t[:, skewed]))
+        raw_tasks[i] = (Xtr_t, ytr_t, Xte_t, yte_t)
+
+    mean = raw_tasks[0][0].mean(0, keepdims=True)
+    std = np.maximum(raw_tasks[0][0].std(0, keepdims=True), 1e-6)
+    tasks = []
+    for Xtr_t, ytr_t, Xte_t, yte_t in raw_tasks:
+        tasks.append((
+            np.clip((Xtr_t - mean) / std, -10.0, 10.0), ytr_t,
+            np.clip((Xte_t - mean) / std, -10.0, 10.0), yte_t,
+        ))
     return tasks, X_all.shape[1]
 
 
@@ -114,7 +155,20 @@ def compute_cf(R):
 # FB-NSLA v3: Chronology-Locked Cosine Exemplar Gate + Adam Per-Slice Heads
 # ---------------------------------------------------------------------------
 class FBNSLAv3:
-    def __init__(self, in_dim, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42):
+    def __init__(
+        self,
+        in_dim,
+        hid_dim=64,
+        r_max=24,
+        b_mem=200,
+        tau_lock=0.88,
+        p_lock=0.85,
+        use_null_space=True,
+        use_relu=True,
+        use_centered_svd=True,
+        use_lock=True,
+        seed=42,
+    ):
         rng = np.random.default_rng(seed)
         self.in_dim = in_dim
         self.hid_dim = hid_dim
@@ -122,6 +176,10 @@ class FBNSLAv3:
         self.b_mem = b_mem
         self.tau_lock = tau_lock
         self.p_lock = p_lock
+        self.use_null_space = use_null_space
+        self.use_relu = use_relu
+        self.use_centered_svd = use_centered_svd
+        self.use_lock = use_lock
         self.mu_ben = None
 
         # Task-1 frozen backbone
@@ -132,6 +190,7 @@ class FBNSLAv3:
 
         # Fixed-budget low-rank adapter pool + compact per-task residual heads
         self.A_pool = np.zeros((r_max, in_dim), dtype=np.float64)
+        self.a_bias = np.zeros(r_max, dtype=np.float64)
         self.B_pool = np.zeros((hid_dim, r_max), dtype=np.float64)
         self.head_W = []  # list of (hid_dim, 1) per task >= 1 (frozen once trained)
         self.head_b = []
@@ -147,7 +206,22 @@ class FBNSLAv3:
 
     def param_count(self):
         head_p = sum(w.size + b.size for w, b in zip(self.head_W, self.head_b))
-        return self.W1.size + self.b1.size + self.Wh.size + self.bh.size + self.A_pool.size + self.B_pool.size + head_p
+        return (
+            self.W1.size + self.b1.size + self.Wh.size + self.bh.size
+            + self.A_pool.size + self.a_bias.size + self.B_pool.size + head_p
+        )
+
+    def _task_logits_from_base(self, X, base_pre, active_task_id):
+        if active_task_id == 0:
+            h = np.maximum(0.0, base_pre)
+            return (h @ self.Wh + self.bh).ravel()
+        s_r, e_r = self.task_slices[active_task_id]
+        z_a = X @ self.A_pool[s_r:e_r].T + self.a_bias[s_r:e_r]
+        h_a = np.maximum(0.0, z_a) if self.use_relu else z_a
+        pre = base_pre + h_a @ self.B_pool[:, s_r:e_r].T
+        h = np.maximum(0.0, pre)
+        hw, hb = self.head_W[active_task_id - 1], self.head_b[active_task_id - 1]
+        return (h @ hw + hb).ravel()
 
     def _route_chronological_lock(self, X):
         """
@@ -165,18 +239,19 @@ class FBNSLAv3:
 
         X_n = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-8)
         routed = np.full(len(X), -1, dtype=np.int64)
-        for j in range(T_cur):
-            sim = X_n @ self.task_mem_norm[j].T
-            max_sim = np.max(sim, axis=1)
-            claim = (routed == -1) & (max_sim >= self.tau_lock)
-            if self.p_lock is not None:
-                pj = sigmoid(self.forward(X, active_task_id=j)[0])
-                claim = claim | ((routed == -1) & (pj >= self.p_lock))
-            routed[claim] = j
+        if self.use_lock:
+            for j in range(T_cur):
+                sim = X_n @ self.task_mem_norm[j].T
+                max_sim = np.max(sim, axis=1)
+                claim = (routed == -1) & (max_sim >= self.tau_lock)
+                if self.p_lock is not None:
+                    pj = sigmoid(self.forward(X, active_task_id=j)[0])
+                    claim = claim | ((routed == -1) & (pj >= self.p_lock))
+                routed[claim] = j
 
         unclaimed = routed == -1
         if np.any(unclaimed):
-            Xu = X[unclaimed] - self.mu_ben
+            Xu = (X[unclaimed] - self.mu_ben) if (self.use_centered_svd and self.mu_ben is not None) else X[unclaimed]
             xn2 = np.maximum(np.sum(Xu ** 2, axis=1), 1e-8)
             scores = np.column_stack([np.sum((Xu @ V) ** 2, axis=1) / xn2 for V in self.task_subspaces])
             routed[unclaimed] = np.argmax(scores, axis=1)
@@ -184,14 +259,16 @@ class FBNSLAv3:
 
     def forward(self, X, active_task_id=None):
         base_pre = X @ self.W1 + self.b1
-        if len(self.task_slices) <= 1 and active_task_id in (None, 0):
+        if active_task_id == 0 or (len(self.task_slices) <= 1 and active_task_id is None):
             h = np.maximum(0.0, base_pre)
             logits = (h @ self.Wh + self.bh).ravel()
             return logits, (X, base_pre, h)
 
         if active_task_id is not None:
             s_r, e_r = self.task_slices[active_task_id]
-            pre = base_pre + np.maximum(0.0, X @ self.A_pool[s_r:e_r].T) @ self.B_pool[:, s_r:e_r].T
+            z_a = X @ self.A_pool[s_r:e_r].T + self.a_bias[s_r:e_r]
+            h_a = np.maximum(0.0, z_a) if self.use_relu else z_a
+            pre = base_pre + h_a @ self.B_pool[:, s_r:e_r].T
             h = np.maximum(0.0, pre)
             hw, hb = self.head_W[active_task_id - 1], self.head_b[active_task_id - 1]
             logits = (h @ hw + hb).ravel()
@@ -201,19 +278,43 @@ class FBNSLAv3:
         logits = np.empty(len(X), dtype=np.float64)
         for t_idx in np.unique(routed_t):
             mask = routed_t == t_idx
-            if t_idx == 0:
-                h0 = np.maximum(0.0, base_pre[mask])
-                logits[mask] = (h0 @ self.Wh + self.bh).ravel()
-            else:
-                s_r, e_r = self.task_slices[t_idx]
-                pre_t = base_pre[mask] + np.maximum(0.0, X[mask] @ self.A_pool[s_r:e_r].T) @ self.B_pool[:, s_r:e_r].T
-                ht = np.maximum(0.0, pre_t)
-                hw, hb = self.head_W[t_idx - 1], self.head_b[t_idx - 1]
-                logits[mask] = (ht @ hw + hb).ravel()
+            logits[mask] = self._task_logits_from_base(X[mask], base_pre[mask], int(t_idx))
         return logits, None
 
     def predict_proba(self, X):
-        return sigmoid(self.forward(X, active_task_id=None)[0])
+        base_pre = X @ self.W1 + self.b1
+        T_cur = len(self.task_slices)
+        if T_cur <= 1:
+            return sigmoid((np.maximum(0.0, base_pre) @ self.Wh + self.bh).ravel())
+
+        out_p = np.empty(len(X), dtype=np.float64)
+        rem = np.arange(len(X))
+        if self.use_lock:
+            X_n = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-8)
+            for j in range(T_cur):
+                if len(rem) == 0:
+                    break
+                Xj = X if j == 0 else X[rem]
+                bpj = base_pre if j == 0 else base_pre[rem]
+                Xnj = X_n if j == 0 else X_n[rem]
+                max_sim = np.max(Xnj @ self.task_mem_norm[j].T, axis=1)
+                claim = max_sim >= self.tau_lock
+                pj = sigmoid(self._task_logits_from_base(Xj, bpj, j))
+                if self.p_lock is not None:
+                    claim = claim | (pj >= self.p_lock)
+                out_p[rem[claim]] = pj[claim]
+                rem = rem[~claim]
+
+        if len(rem) > 0:
+            Xu = (X[rem] - self.mu_ben) if (self.use_centered_svd and self.mu_ben is not None) else X[rem]
+            xn2 = np.maximum(np.sum(Xu ** 2, axis=1), 1e-8)
+            scores = np.column_stack([np.sum((Xu @ V) ** 2, axis=1) / xn2 for V in self.task_subspaces])
+            routed_u = np.argmax(scores, axis=1)
+            for t_idx in np.unique(routed_u):
+                m = routed_u == t_idx
+                idx_m = rem[m]
+                out_p[idx_m] = sigmoid(self._task_logits_from_base(X[idx_m], base_pre[idx_m], int(t_idx)))
+        return out_p
 
     def finalize_task(self, X_task, y_task, per_task_cap=50):
         # Diverse k-center / stratified exemplar selection into immutable per-task slot (total <= b_mem)
@@ -232,20 +333,25 @@ class FBNSLAv3:
         X_sel_n = X_atk / np.maximum(np.linalg.norm(X_atk, axis=1, keepdims=True), 1e-8)
         self.task_mem_norm.append(X_sel_n)
 
-        X_atk_c = X_atk - self.mu_ben
+        X_atk_c = (X_atk - self.mu_ben) if (self.use_centered_svd and self.mu_ben is not None) else X_sel
         U_task, _, _ = np.linalg.svd(X_atk_c.T, full_matrices=False)
         self.task_subspaces.append(U_task[:, :min(8, U_task.shape[1])])
 
-        X_res = X_sel.T - self.U_old @ (self.U_old.T @ X_sel.T)
-        U_new, S_new, _ = np.linalg.svd(X_res, full_matrices=False)
-        total_e = np.sum(S_new ** 2)
-        max_cols = max(0, self.in_dim - 10)
-        if total_e > 1e-8 and self.U_old.shape[1] < max_cols:
-            cum_e = np.cumsum(S_new ** 2) / total_e
-            k = min(int(np.searchsorted(cum_e, 0.80)) + 1, max_cols - self.U_old.shape[1])
-            if k > 0:
-                self.U_old, _ = np.linalg.qr(np.hstack([self.U_old, U_new[:, :k]]))
-        self.P_perp = np.eye(self.in_dim) - self.U_old @ self.U_old.T
+        if self.use_null_space:
+            # Orthogonalize against centered prior ATTACK subspaces so shared benign/protocol dims remain usable
+            X_atk_u = (X_atk - self.mu_ben) if self.mu_ben is not None else X_atk
+            X_res = X_atk_u.T - self.U_old @ (self.U_old.T @ X_atk_u.T)
+            U_new, S_new, _ = np.linalg.svd(X_res, full_matrices=False)
+            total_e = np.sum(S_new ** 2)
+            max_cols = max(0, self.in_dim - 10)
+            if total_e > 1e-8 and self.U_old.shape[1] < max_cols:
+                cum_e = np.cumsum(S_new ** 2) / total_e
+                k = min(int(np.searchsorted(cum_e, 0.80)) + 1, max_cols - self.U_old.shape[1])
+                if k > 0:
+                    self.U_old, _ = np.linalg.qr(np.hstack([self.U_old, U_new[:, :k]]))
+            self.P_perp = np.eye(self.in_dim) - self.U_old @ self.U_old.T
+        else:
+            self.P_perp = np.eye(self.in_dim)
 
     def fit_task(self, task_id, X, y, rank_alloc=6, epochs=30, lr=0.008, batch_size=256):
         rng = np.random.default_rng(100 + task_id)
@@ -295,6 +401,7 @@ class FBNSLAv3:
             r_t = end_r - start_r
             self.task_slices.append((start_r, end_r))
             self.A_pool[start_r:end_r] = rng.normal(0, 0.2, size=(r_t, self.in_dim)) @ self.P_perp
+            self.a_bias[start_r:end_r] = 0.0
             self.B_pool[:, start_r:end_r] = rng.normal(0, 0.2, size=(self.hid_dim, r_t))
             hw = self.Wh.copy()
             hb = self.bh.copy()
@@ -302,6 +409,7 @@ class FBNSLAv3:
             self.head_b.append(hb)
 
             mA, vA = np.zeros((r_t, self.in_dim)), np.zeros((r_t, self.in_dim))
+            mab, vab = np.zeros(r_t), np.zeros(r_t)
             mB, vB = np.zeros((self.hid_dim, r_t)), np.zeros((self.hid_dim, r_t))
             mW, vW = np.zeros_like(hw), np.zeros_like(hw)
             mb, vb = np.zeros_like(hb), np.zeros_like(hb)
@@ -325,17 +433,20 @@ class FBNSLAv3:
 
                     A_t = self.A_pool[start_r:end_r]
                     B_t = self.B_pool[:, start_r:end_r]
-                    Z_a = X_in @ A_t.T
-                    H_a = np.maximum(0.0, Z_a)
+                    Z_a = X_in @ A_t.T + self.a_bias[start_r:end_r]
+                    H_a = np.maximum(0.0, Z_a) if self.use_relu else Z_a
                     gB = np.clip(dpre.T @ H_a, -5.0, 5.0)
-                    dZ_a = (dpre @ B_t) * (Z_a > 0)
-                    gA = np.clip((dZ_a.T @ X_in) @ self.P_perp, -5.0, 5.0)
+                    dZ_a = (dpre @ B_t) * (Z_a > 0) if self.use_relu else (dpre @ B_t)
+                    gab = np.clip(np.sum(dZ_a, axis=0), -5.0, 5.0)
+                    gA_raw = dZ_a.T @ X_in
+                    gA = np.clip(gA_raw @ self.P_perp if self.use_null_space else gA_raw, -5.0, 5.0)
 
                     for arr, g, m_arr, v_arr, proj in [
                         (hw, ghw, mW, vW, False),
                         (hb, ghb, mb, vb, False),
                         (self.B_pool[:, start_r:end_r], gB, mB, vB, False),
-                        (self.A_pool[start_r:end_r], gA, mA, vA, True),
+                        (self.a_bias[start_r:end_r], gab, mab, vab, False),
+                        (self.A_pool[start_r:end_r], gA, mA, vA, self.use_null_space),
                     ]:
                         m_arr[:] = 0.9 * m_arr + 0.1 * g
                         v_arr[:] = 0.999 * v_arr + 0.001 * (g ** 2)
@@ -356,7 +467,7 @@ def run_eval(name, loader_fn, tau_lock):
     prs = []
     for t in range(T):
         X_tr, y_tr, _, _ = tasks[t]
-        model.fit_task(t, X_tr, y_tr, rank_alloc=6, epochs=25, lr=0.008)
+        model.fit_task(t, X_tr, y_tr, rank_alloc=8, epochs=25, lr=0.008)
         accs, prs = [], []
         for j in range(t + 1):
             _, _, X_te, y_te = tasks[j]

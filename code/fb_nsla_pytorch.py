@@ -92,6 +92,7 @@ class FBNSLALinear(nn.Module):
         nn.init.kaiming_uniform_(self.weight, a=5 ** 0.5)
 
         self.A_pool = nn.Parameter(torch.zeros(r_max, in_features), requires_grad=False)
+        self.a_bias = nn.Parameter(torch.zeros(r_max), requires_grad=False)
         self.B_pool = nn.Parameter(torch.zeros(out_features, r_max), requires_grad=False)
 
         self.register_buffer("U_old", torch.zeros(in_features, 0))
@@ -118,9 +119,11 @@ class FBNSLALinear(nn.Module):
         with torch.no_grad():
             a_init = torch.randn(e - s, self.in_features, device=self.A_pool.device) * 0.1
             self.A_pool[s:e].copy_(a_init @ self.P_perp)
+            self.a_bias[s:e].zero_()
             self.B_pool[:, s:e].normal_(0.0, 0.1)
 
         self.A_pool.requires_grad_(True)
+        self.a_bias.requires_grad_(True)
         self.B_pool.requires_grad_(True)
         self.active_slice = (s, e)
         return s, e
@@ -134,6 +137,10 @@ class FBNSLALinear(nn.Module):
             grad_a = torch.zeros_like(self.A_pool.grad)
             grad_a[s:e] = self.A_pool.grad[s:e] @ self.P_perp
             self.A_pool.grad.copy_(grad_a)
+        if self.a_bias.grad is not None:
+            grad_ab = torch.zeros_like(self.a_bias.grad)
+            grad_ab[s:e] = self.a_bias.grad[s:e]
+            self.a_bias.grad.copy_(grad_ab)
         if self.B_pool.grad is not None:
             grad_b = torch.zeros_like(self.B_pool.grad)
             grad_b[:, s:e] = self.B_pool.grad[:, s:e]
@@ -170,7 +177,7 @@ class FBNSLALinear(nn.Module):
         if task_ids is None and self.active_slice is not None:
             s, e = self.active_slice
             if e > s:
-                return out + F.relu(x @ self.A_pool[s:e].T) @ self.B_pool[:, s:e].T
+                return out + F.relu(x @ self.A_pool[s:e].T + self.a_bias[s:e]) @ self.B_pool[:, s:e].T
             return out
 
         if task_ids is not None:
@@ -182,7 +189,7 @@ class FBNSLALinear(nn.Module):
                 s, e = self.task_slices[t]
                 if e > s:
                     mask = task_ids == t_idx
-                    out[mask] += F.relu(x[mask] @ self.A_pool[s:e].T) @ self.B_pool[:, s:e].T
+                    out[mask] += F.relu(x[mask] @ self.A_pool[s:e].T + self.a_bias[s:e]) @ self.B_pool[:, s:e].T
         return out
 
 
@@ -319,10 +326,9 @@ class FBNSLANet(nn.Module):
             self.has_mu_ben = True
         n_atk = min(len(atk_idx), per_task_cap // 2)
         n_ben = min(len(ben_idx), per_task_cap - n_atk)
-        sel = torch.cat([
-            atk_idx[torch.randperm(len(atk_idx))[:n_atk]],
-            ben_idx[torch.randperm(len(ben_idx))[:n_ben]],
-        ])
+        sel_atk = atk_idx[torch.randperm(len(atk_idx))[:n_atk]]
+        sel_ben = ben_idx[torch.randperm(len(ben_idx))[:n_ben]]
+        sel = torch.cat([sel_atk, sel_ben])
         x_sel, y_sel = x_task[sel], y_task[sel]
 
         if self.mem_x is None:
@@ -334,12 +340,12 @@ class FBNSLANet(nn.Module):
                 keep = torch.randperm(len(self.mem_x))[: self.b_mem]
                 self.mem_x, self.mem_y = self.mem_x[keep], self.mem_y[keep]
 
-        x_atk = x_task[atk_idx[:n_atk]]
+        x_atk = x_task[sel_atk]
         self.task_atk_mem_norm.append(F.normalize(x_atk, dim=1).detach() if len(x_atk) > 0 else torch.empty((0, self.in_dim)))
         x_atk_c = (x_atk - self.mu_ben.to(x_atk.device)) if (len(x_atk) > 0 and self.has_mu_ben) else x_sel
         u_t, _, _ = torch.linalg.svd(x_atk_c.T, full_matrices=False)
         self.task_subspaces.append(u_t[:, : min(8, u_t.shape[1])].detach())
-        self.adapter_layer.update_subspace(x_sel)
+        self.adapter_layer.update_subspace(x_atk_c)
 
 
 # ---------------------------------------------------------------------------

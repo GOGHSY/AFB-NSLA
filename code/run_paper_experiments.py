@@ -14,8 +14,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, sigmoid, binary_pr_auc, compute_cf
-from test_fb_nsla_cicids2017 import load_cicids2017_4day
+from fb_nsla_v3_real import FBNSLAv3, load_nsl_kdd, load_unsw_nb15, resolve_data_file, sigmoid, binary_pr_auc, compute_cf
+from test_fb_nsla_cicids2017 import BaselineMLP, load_cicids2017_4day
 
 
 def compute_soc_metrics(y_true, probs, thr=0.5):
@@ -47,13 +47,52 @@ class CLBaselineMLP:
         self.Wh = rng.normal(0, np.sqrt(2.0 / hid_dim), (hid_dim, 1))
         self.bh = np.zeros(1)
 
-        # GPM state
+        # GPM state (both input->hidden W1 and hidden->output Wh)
         self.U1 = np.zeros((in_dim, 0), dtype=np.float64)
         self.P1 = np.eye(in_dim, dtype=np.float64)
+        self.Uh = np.zeros((hid_dim, 0), dtype=np.float64)
+        self.Ph = np.eye(hid_dim, dtype=np.float64)
         # LwF teacher
         self.old_params = None
-        # DER++ buffer
+        # DER++ / replay buffer
         self.mem_x, self.mem_y, self.mem_z = [], [], []
+
+    @staticmethod
+    def _grow_subspace(U_cur, feats, energy_thresh=0.80, min_free=10):
+        dim = feats.shape[0]
+        X_res = feats - U_cur @ (U_cur.T @ feats) if U_cur.shape[1] > 0 else feats
+        U_new, S_new, _ = np.linalg.svd(X_res, full_matrices=False)
+        tot = np.sum(S_new ** 2)
+        max_cols = max(0, dim - min_free)
+        if tot > 1e-8 and U_cur.shape[1] < max_cols:
+            cum = np.cumsum(S_new ** 2) / tot
+            k = min(int(np.searchsorted(cum, energy_thresh)) + 1, max_cols - U_cur.shape[1])
+            if k > 0:
+                U_cur, _ = np.linalg.qr(np.hstack([U_cur, U_new[:, :k]]))
+        return U_cur, np.eye(dim, dtype=np.float64) - U_cur @ U_cur.T
+
+    def _update_replay_buffer(self, rng, X, y, store_logits=False):
+        """Class-stratified bounded replay buffer strictly capped at <= self.b_mem."""
+        n_tasks = len(self.mem_x) + 1
+        cap = max(2, self.b_mem // n_tasks)
+        atk_i = np.where(y == 1)[0]
+        ben_i = np.where(y == 0)[0]
+        n_atk = min(len(atk_i), cap // 2)
+        n_ben = min(len(ben_i), cap - n_atk)
+        sel = np.concatenate([
+            rng.choice(atk_i, n_atk, replace=False) if n_atk > 0 else np.empty(0, dtype=np.int64),
+            rng.choice(ben_i, n_ben, replace=False) if n_ben > 0 else np.empty(0, dtype=np.int64),
+        ])
+        self.mem_x.append(X[sel])
+        self.mem_y.append(y[sel])
+        if store_logits:
+            self.mem_z.append(self._logits(X[sel])[0])
+        for i in range(len(self.mem_x)):
+            if len(self.mem_x[i]) > cap:
+                self.mem_x[i] = self.mem_x[i][:cap]
+                self.mem_y[i] = self.mem_y[i][:cap]
+                if store_logits:
+                    self.mem_z[i] = self.mem_z[i][:cap]
 
     def param_count(self):
         return self.W1.size + self.b1.size + self.Wh.size + self.bh.size
@@ -115,8 +154,11 @@ class CLBaselineMLP:
                     grads["W1"] += Xmb.T @ dpm
                     grads["b1"] += np.sum(dpm, axis=0)
 
-                if self.mode == "gpm" and self.U1.shape[1] > 0:
-                    grads["W1"] = self.P1 @ grads["W1"]
+                if self.mode == "gpm":
+                    if self.U1.shape[1] > 0:
+                        grads["W1"] = self.P1 @ grads["W1"]
+                    if self.Uh.shape[1] > 0:
+                        grads["Wh"] = self.Ph @ grads["Wh"]
 
                 for k, param in [("W1", self.W1), ("b1", self.b1), ("Wh", self.Wh), ("bh", self.bh)]:
                     g = np.clip(grads[k], -5.0, 5.0)
@@ -128,29 +170,19 @@ class CLBaselineMLP:
             self.old_params = (self.W1.copy(), self.b1.copy(), self.Wh.copy(), self.bh.copy())
         elif self.mode == "gpm":
             sub = rng.choice(len(X), min(256, len(X)), replace=False)
-            Xs = X[sub].T
-            X_res = Xs - self.U1 @ (self.U1.T @ Xs) if self.U1.shape[1] > 0 else Xs
-            U_new, S_new, _ = np.linalg.svd(X_res, full_matrices=False)
-            tot = np.sum(S_new ** 2)
-            max_cols = max(0, self.in_dim - 10)
-            if tot > 1e-8 and self.U1.shape[1] < max_cols:
-                cum = np.cumsum(S_new ** 2) / tot
-                k = min(int(np.searchsorted(cum, 0.80)) + 1, max_cols - self.U1.shape[1])
-                if k > 0:
-                    self.U1, _ = np.linalg.qr(np.hstack([self.U1, U_new[:, :k]]))
-            self.P1 = np.eye(self.in_dim) - self.U1 @ self.U1.T
+            self.U1, self.P1 = self._grow_subspace(self.U1, X[sub].T, min_free=min(10, self.in_dim // 4))
+            _, _, h_sub = self._logits(X[sub])
+            self.Uh, self.Ph = self._grow_subspace(self.Uh, h_sub.T, min_free=min(10, self.hid_dim // 4))
         elif self.mode == "derpp":
-            cap = self.b_mem // 4
-            sel = rng.choice(len(X), min(cap, len(X)), replace=False)
-            self.mem_x.append(X[sel])
-            self.mem_y.append(y[sel])
-            self.mem_z.append(self._logits(X[sel])[0])
+            self._update_replay_buffer(rng, X, y, store_logits=True)
 
 
 def evaluate_suite(name, tasks, in_dim, r_max=24):
     T = len(tasks)
     hid_base = 80 if in_dim == 78 else 64
     models = [
+        ("Naive FT", BaselineMLP(in_dim, hid_dim=hid_base, ewc_lambda=0.0, seed=42), False),
+        ("Replay+EWC", BaselineMLP(in_dim, hid_dim=hid_base, b_mem=200, ewc_lambda=0.05, seed=42), False),
         ("LwF", CLBaselineMLP(in_dim, hid_dim=hid_base, mode="lwf", seed=42), False),
         ("GPM", CLBaselineMLP(in_dim, hid_dim=hid_base, mode="gpm", seed=42), False),
         ("DER++ (B=200)", CLBaselineMLP(in_dim, hid_dim=hid_base, mode="derpp", b_mem=200, seed=42), False),
@@ -162,7 +194,7 @@ def evaluate_suite(name, tasks, in_dim, r_max=24):
         for t in range(T):
             X_tr, y_tr, _, _ = tasks[t]
             if is_nsla:
-                ra = 4 if "r=4" in mname else 6
+                ra = 4 if "r=4" in mname else (6 if in_dim == 78 else 8)
                 model.fit_task(t, X_tr, y_tr, rank_alloc=ra, epochs=25, lr=0.008)
             else:
                 model.fit_task(t, X_tr, y_tr, epochs=25, lr=0.008)
@@ -193,27 +225,37 @@ def evaluate_suite(name, tasks, in_dim, r_max=24):
 
 def run_8task_unsw_recycling(seed=42):
     rng = np.random.default_rng(seed)
-    df = pd.read_csv("artifacts/file_generation/ttl=63d/intermediate/unsw_nb15/UNSW_NB15_training-set.csv")
+    df = pd.read_csv(resolve_data_file("unsw_nb15/UNSW_NB15_training-set.csv"))
     df.replace([np.inf, -np.inf], np.nan, inplace=True)
     df.dropna(inplace=True)
     y_cat = df["attack_cat"].astype(str).str.strip().to_numpy()
     X_all = df.drop(columns=["id", "label", "attack_cat"], errors="ignore").select_dtypes(include=[np.number]).to_numpy(dtype=np.float64)
-    skewed = np.abs(X_all).max(axis=0) > 100.0
-    X_all[:, skewed] = np.log1p(np.maximum(0.0, X_all[:, skewed]))
-    mean, std = X_all.mean(0, keepdims=True), np.maximum(X_all.std(0, keepdims=True), 1e-6)
-    X_all = np.clip((X_all - mean) / std, -10.0, 10.0)
 
     n_idx = np.where(y_cat == "Normal")[0]
     rng.shuffle(n_idx)
     sp = np.array_split(n_idx, 8)
     fams = [{"Generic"}, {"Exploits"}, {"DoS"}, {"Fuzzers"}, {"Reconnaissance"}, {"Analysis"}, {"Backdoor"}, {"Shellcode", "Worms"}]
-    tasks = []
+    raw_tasks = []
     for t, fam in enumerate(fams):
         idx = np.concatenate([sp[t], np.where(np.isin(y_cat, list(fam)))[0]])
         rng.shuffle(idx)
         X, y = X_all[idx], (y_cat[idx] != "Normal").astype(np.int64)
         s = int(0.8 * len(X))
-        tasks.append((X[:s], y[:s], X[s:], y[s:]))
+        raw_tasks.append((X[:s].copy(), y[:s], X[s:].copy(), y[s:]))
+
+    X0 = raw_tasks[0][0]
+    skewed = np.abs(X0).max(axis=0) > 100.0
+    for i in range(len(raw_tasks)):
+        Xtr_i, ytr_i, Xte_i, yte_i = raw_tasks[i]
+        Xtr_i[:, skewed] = np.log1p(np.maximum(0.0, Xtr_i[:, skewed]))
+        Xte_i[:, skewed] = np.log1p(np.maximum(0.0, Xte_i[:, skewed]))
+        raw_tasks[i] = (Xtr_i, ytr_i, Xte_i, yte_i)
+    mean = raw_tasks[0][0].mean(0, keepdims=True)
+    std = np.maximum(raw_tasks[0][0].std(0, keepdims=True), 1e-6)
+    tasks = [
+        (np.clip((Xtr_i - mean) / std, -10.0, 10.0), ytr_i, np.clip((Xte_i - mean) / std, -10.0, 10.0), yte_i)
+        for Xtr_i, ytr_i, Xte_i, yte_i in raw_tasks
+    ]
 
     print("=== 8-Task Real UNSW-NB15 Rank-Recycling Stress Test (r_max=24, rank_alloc=6 -> 7*6=42 > 24) ===")
     for mname, model, is_nsla in [
@@ -249,8 +291,7 @@ def run_ablation():
             R = np.zeros((T, T))
             for t in range(T):
                 X_tr, y_tr, _, _ = tasks[t]
-                ra = 4 if "r=4" in mname else 6
-                model.fit_task(t, X_tr, y_tr, rank_alloc=ra, epochs=25, lr=0.008)
+                model.fit_task(t, X_tr, y_tr, rank_alloc=8, epochs=25, lr=0.008)
                 for j in range(t + 1):
                     _, _, X_te, y_te = tasks[j]
                     p = model.predict_proba(X_te)
@@ -259,9 +300,38 @@ def run_ablation():
             print(f"{dname:10s} tau={tau:.2f} pl={str(pl):4s} | Acc={np.mean(R[-1]):6.2f}% | Mean CF={m_cf:5.2f} pp | Max CF={x_cf:5.2f} pp", flush=True)
 
 
+def run_component_ablation():
+    nsl_tasks, nsl_dim = load_nsl_kdd(42)
+    unsw_tasks, unsw_dim = load_unsw_nb15(42)
+    variants = [
+        ("Base (Linear + Uncentered, no P_perp)", dict(use_null_space=False, use_relu=False, use_centered_svd=False, use_lock=False)),
+        ("+ P_perp Null-Space", dict(use_null_space=True, use_relu=False, use_centered_svd=False, use_lock=False)),
+        ("+ ReLU Bottleneck", dict(use_null_space=True, use_relu=True, use_centered_svd=False, use_lock=False)),
+        ("+ Centered Attack SVD", dict(use_null_space=True, use_relu=True, use_centered_svd=True, use_lock=False)),
+        ("+ Chronological Lock (Full)", dict(use_null_space=True, use_relu=True, use_centered_svd=True, use_lock=True)),
+    ]
+    print("=== Incremental Component Ablation ===", flush=True)
+    for vname, kw in variants:
+        res = []
+        for dname, tasks, ind in [("NSL-KDD", nsl_tasks, nsl_dim), ("UNSW-NB15", unsw_tasks, unsw_dim)]:
+            T = len(tasks)
+            model = FBNSLAv3(ind, hid_dim=64, r_max=24, b_mem=200, tau_lock=0.88, p_lock=0.85, seed=42, **kw)
+            R = np.zeros((T, T))
+            for t in range(T):
+                X_tr, y_tr, _, _ = tasks[t]
+                model.fit_task(t, X_tr, y_tr, rank_alloc=8, epochs=25, lr=0.008)
+                for j in range(t + 1):
+                    _, _, X_te, y_te = tasks[j]
+                    p = model.predict_proba(X_te)
+                    R[t, j] = 100.0 * np.mean((p >= 0.5).astype(np.int64) == y_te)
+            m_cf, _ = compute_cf(R)
+            res.append((np.mean(R[-1]), m_cf))
+        print(f"{vname:38s} | NSL Acc={res[0][0]:5.2f}% CF={res[0][1]:5.2f} pp | UNSW Acc={res[1][0]:5.2f}% CF={res[1][1]:5.2f} pp", flush=True)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--part", choices=["nsl_unsw", "cic", "stress", "ablation"], required=True)
+    ap.add_argument("--part", choices=["nsl_unsw", "cic", "stress", "ablation", "comp_ablation"], required=True)
     args = ap.parse_args()
     if args.part == "nsl_unsw":
         t1, d1 = load_nsl_kdd(42)
@@ -275,3 +345,5 @@ if __name__ == "__main__":
         run_8task_unsw_recycling(42)
     elif args.part == "ablation":
         run_ablation()
+    elif args.part == "comp_ablation":
+        run_component_ablation()
