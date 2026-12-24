@@ -111,6 +111,10 @@ def run(job):
             p = net(torch.from_numpy(Z))[2].squeeze(1).double().clamp(1e-12, 1 - 1e-12)
         return torch.log(p / (1 - p)).numpy()
 
+    # SSF labels most of the flows it stores itself: how many of the attacks from later tasks does it call benign?
+    task_of = {x.tobytes(): j for j, t in enumerate(tasks) for x in t["train"][0][t["train"][1] == 1]}
+    later = np.array([task_of.get(x.tobytes(), 0) for x in X.numpy()]) > 0
+    wrong = float((y.numpy()[later] == 0).mean()) if later.any() else None
     split = "val" if kind == "tune" else "test"
     per = [evaluate(score(t[split][0]), t[split][1]) for t in tasks]
     out = {k: float(np.mean([p[k] for p in per])) for k in per[0]}
@@ -120,7 +124,7 @@ def run(job):
         out["select"] = float(0.5 * (out["f1"] + shift))
     else:
         out["r1"] = float(np.mean([recall_at(score(t[split][0]), t[split][1]) for t in tasks]))
-    return dict(data=data, cfg=cfg, labels=labels, seed=seed, memory=memory, epochs=list(epochs),
+    return dict(data=data, cfg=cfg, labels=labels, seed=seed, memory=memory, epochs=list(epochs), wrong=wrong,
                 params=sum(p.numel() for p in net.parameters()), per_acc=[float(p["acc"]) for p in per], **out)
 
 

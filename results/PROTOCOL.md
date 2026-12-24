@@ -215,4 +215,4 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   (2) The authors scale all features to [0, 1], while our streams are standardised. On tuning data their scaling raises the best selection score on CSE-CIC-IDS2018 from 55.9 to 66.8
   with 10 % labels and from 52.7 to 55.0 with 1 %. On CIC-IDS2017 it does not help (65.5 to 63.9 and 57.2 to 51.0). A learning rate of 0.1 was never the best choice.
   We therefore add the authors' scaling and their learning rate of 0.001 to the grid (16 instead of 6 configurations), choose again on the tuning streams of all six datasets,
-  and repeat the test wherever the choice changes. **The paper will show the second run, whatever it gives.** compare_ssf.py is now 22efbaa66f01356d.
+  and repeat the test wherever the choice changes. **The paper will show the second run, whatever it gives.** compare_ssf.py is now 957965841dc0476c (it also records how many of the later attacks in its memory SSF labels benign).
