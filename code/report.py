@@ -463,6 +463,9 @@ def side_macros():
         vals |= {f"mem.{k}.over": num(100 * v["over"]), f"mem.{k}.iot": num(100 * v["per"]["iot"])}
     for d, v in H.items():
         vals |= {f"share.{d}.{s}": num(100 * x) for s, x in v.items()}
+    first = read("ssf_planned/ssf_cic18.json")  # before SSF could choose its authors' scaling, which it does only here
+    for l in (0.01, 0.1) if first else ():
+        vals[f"cic18.ssf{l:g}.planned.f1"] = num(100 * np.mean([r["f1"] for r in first if r["labels"] == l]))
     if H:
         x = [100 * v["0.2"] for d, v in H.items() if d != "cic"]  # the families of CIC-IDS2017 are far too small
         vals |= {"share.min.0.2": f"{min(x):.0f}", "share.max.0.2": f"{max(x):.0f}"}
@@ -511,6 +514,21 @@ def macros(R, U, A, S, Q, extra):
         for m, v in rows.items():
             for k in ("acc", "f1", "tpr", "fpr"):
                 vals[f"{d}.{m}.{k}"] = num(col(v, k).mean())
+            if all(r.get("wrong") is not None for r in v):  # attacks of later tasks that SSF stores as benign
+                vals[f"{d}.{m}.wrong"] = num(col(v, "wrong").mean(), ".0f")
+    if S:
+        x = [r["memory"] for rows in S.values() for v in rows.values() for r in v]
+        vals |= {"ssf.memory.min": f"{min(x):,}", "ssf.memory.max": f"{max(x):,}"}
+    for m in ("ssf0.01", "ssf0.1"):
+        if all(m in S.get(d, {}) for d in R):
+            for k in ("acc", "f1"):
+                T = [paired({OURS: R[d][OURS], **S[d]}, k, list(S[d]))[m] for d in R]
+                vals[f"all.{m}.{k}"] = num(np.mean([col(S[d][m], k).mean() for d in R]))
+                vals[f"all.{m}.{k}.behind"] = str(sum(p < 0.05 and x > 0 for x, p in T))
+                vals[f"all.{m}.{k}.ahead"] = str(sum(p < 0.05 and x < 0 for x, p in T))
+            if all(f"{d}.{m}.wrong" in vals for d in R):
+                x = [int(vals[f"{d}.{m}.wrong"]) for d in R]
+                vals |= {f"all.{m}.wrong.min": str(min(x)), f"all.{m}.wrong.max": str(max(x))}
     for d, rows in Q.items():
         for m, v in rows.items():
             for k in ("acc", "f1", "tpr", "rf", "flow_fpr", "group_fpr"):

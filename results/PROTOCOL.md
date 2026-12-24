@@ -216,3 +216,7 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   with 10 % labels and from 52.7 to 55.0 with 1 %. On CIC-IDS2017 it does not help (65.5 to 63.9 and 57.2 to 51.0). A learning rate of 0.1 was never the best choice.
   We therefore add the authors' scaling and their learning rate of 0.001 to the grid (16 instead of 6 configurations), choose again on the tuning streams of all six datasets,
   and repeat the test wherever the choice changes. **The paper will show the second run, whatever it gives.** compare_ssf.py is now 957965841dc0476c (it also records how many of the later attacks in its memory SSF labels benign).
+- **Outcome of the second run:** the choice changes only on CSE-CIC-IDS2018 (the authors' scaling at a rate of 0.003 for both shares of labels). SSF goes there from 76.2/58.7 to
+  79.6/60.8 with 1 % labels and from 78.0/62.7 to 75.4/57.3 with 10 %, so in the second case the better tuning score did not carry over to the test. All other results are identical.
+  Ours stays significantly better on five and on four datasets, SSF on none. SSF labels many of the stored flows itself: at the end, 11 to 78 % (1 % labels) and 3 to 42 % (10 %) of the
+  attacks from later tasks in its memory carry the label benign.

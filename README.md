@@ -104,6 +104,8 @@ The last row is measured per attack pattern, like ours (near-identical flows cou
   several baselines.
 - **Many small families:** with 33 tasks, one per attack type, each family gets too little memory. The tally forest then has a lower
   macro-F1 than the replay methods and the incremental forest (70.3 % against 74.2 % for DER++).
+- **SSF (INFOCOM 2025)**, run through its authors' code, stores about 200 to 500 times as many flows but sees labels for only 1 % or
+  10 % of the later ones. It is significantly behind on five and four of the six datasets, and ahead on none.
 - **For users of replay methods:** never train on half of the stored flows and use them to check the model. This cuts the
   overstatement by about two thirds on the five datasets, at a cost of about one point of macro-F1 or less.
 
