@@ -1,0 +1,73 @@
+{
+ "frozen": {
+  "lr": 0.002,
+  "calib": null,
+  "pos_cap": 1.0
+ },
+ "ft": {
+  "lr": 0.01,
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 5.0
+ },
+ "ewc": {
+  "lam": 100.0,
+  "calib": [
+   "set",
+   0.03
+  ],
+  "pos_cap": 1.0
+ },
+ "lwf": {
+  "lam": 1.0,
+  "calib": [
+   "set",
+   0.03
+  ],
+  "pos_cap": 1.0
+ },
+ "gpm": {
+  "thr": 0.97,
+  "calib": null,
+  "pos_cap": 1.0
+ },
+ "gpmr": {
+  "thr": 0.97,
+  "calib": null,
+  "pos_cap": 1.0
+ },
+ "er": {
+  "beta": 4.0,
+  "calib": [
+   "set",
+   0.03
+  ],
+  "pos_cap": 1.0
+ },
+ "derpp": {
+  "ab": [
+   1.0,
+   1.0
+  ],
+  "calib": [
+   "set",
+   0.03
+  ],
+  "pos_cap": 1.0
+ },
+ "joint": {
+  "lr": 0.005,
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 1.0
+ },
+ "afb": {
+  "core": null,
+  "limit": null,
+  "pos_cap": 1.0
+ }
+}
