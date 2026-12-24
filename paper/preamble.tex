@@ -13,6 +13,9 @@
 \usepackage{graphicx}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.17}
 \usepackage{xcolor}
 \usepackage{microtype}
 \usepackage{hyperref}
@@ -24,4 +27,4 @@
 \makeatletter % \midrule must directly follow the previous row, which \input would prevent
 \newcommand{\tableinput}[1]{\@@input tables/#1 }
 \makeatother
-\newcommand{\papertitle}{AFB-NSLA: Adaptive Fixed-Budget Null-Space Low-Rank Adaptation for Continual Network Intrusion Detection}
+\newcommand{\papertitle}{Tally Forests: Continual Intrusion Detection That Audits Its Own Forgetting}

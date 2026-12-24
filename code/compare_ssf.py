@@ -43,6 +43,11 @@ def run(job):
     import utils as ssf  # the authors' module
 
     torch.set_num_threads(1)
+    if not hasattr(ssf, "cat"):
+        # The authors' selection crashes if exactly one flow is left for a pseudo-label, because its label has no
+        # dimension. torch.cat refuses such values, so turning them into vectors changes no call that worked before.
+        ssf.cat = torch.cat
+        torch.cat = lambda ts, *a, **k: ssf.cat([t.reshape(1) if t.dim() == 0 else t for t in ts], *a, **k)
     tasks, d = stream(data, seed, kind)
     old_lr, new_lr, weight = cfg["masks"]
     dev, bce = torch.device("cpu"), torch.nn.BCELoss(reduction="none")

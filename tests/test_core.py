@@ -598,3 +598,18 @@ def test_hidden_attacks_are_planned_alike_for_all_methods():
 def test_pattern_recall_counts_every_group_once():
     X = np.repeat(np.eye(3, dtype=np.float32), [10, 1, 1], axis=0)
     assert benchmark.pattern_recall(np.repeat([True, False, False], [10, 1, 1]), X) == pytest.approx(1 / 3)
+
+
+def test_report_measures_each_belief_in_its_own_unit_and_compares_methods_per_flow():
+    import report
+
+    # task, family, belief, bound, recall per flow, recall per pattern; only the second entry is an older family
+    known = [[0, 0, 1.0, 0.9, 0.95, 0.8], [1, 0, 0.7, 0.5, 0.9, 0.6], [1, 1, 1.0, 0.9, 1.0, 1.0]]
+    plain = report.knowledge([dict(method="er", cfg={}, known=[[*k[:3], None, *k[4:]] for k in known])])
+    ours = report.knowledge([dict(method="tally", cfg={}, known=known)])
+    check = report.knowledge([dict(method="er", cfg={"self_check": 1}, known=known)])
+    assert np.allclose([plain["true"], plain["over"], plain["off"]], [[90], [0], [20]]) and "bound" not in plain
+    for v in (ours, check):
+        assert np.allclose([v["true"], v["over"], v["off"], v["bound"], v["broken"]], [[60], [10], [10], [50], [0]])
+    for v in (plain, ours, check):  # the units used to compare methods are the same for all
+        assert np.allclose([v["flow"], v["over_pattern"]], [[90], [10]])

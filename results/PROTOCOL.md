@@ -179,14 +179,29 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   Every loss is on NSL-KDD.
 - **CICIoT2023, the only test set never used before:** highest accuracy, but not significantly above GPM+Replay, ER, DER++ and the incremental forest; macro-F1 ties with ER and
   the incremental forest, which is slightly ahead.
-- **Overstatement:** 0.2 points on average over the five datasets other than NSL-KDD (frozen detector 1.9, the nine methods that keep learning 2.9 to 35.0).
+- **Overstatement:** 0.2 points on average over the five datasets other than NSL-KDD (frozen detector 1.9, the nine methods that keep learning 2.8 to 35.0).
   **On NSL-KDD the audit fails:** it reports 98.5 % where the truth is 61.8 %, and six of the ten comparisons overstate significantly less. Over all six datasets ours is
   6.3 points, the frozen detector 3.0, AFB-NSLA 6.5, DER++ 7.8.
 - **Bound:** above the truth in no case on four datasets, in 0.5 % of cases on CICIoT2023 and in every case on NSL-KDD. We expected failures on both official test sets; on UNSW-NB15
   there were none.
-- **Self-checking with half of the memory is only partly confirmed as a remedy:** overstatement falls from 12.0 to 8.5 (ER), 7.8 to 7.4 (DER++) and 9.0 to 7.0 (Replay+EWC),
-  while true recall on older families falls by 4 to 8 points. We do not recommend it without stating this price.
-- **Hidden attacks:** no advantage in robustness, as expected. At 20 % without the filter macro-F1 is 81.3 for ours and 81.8 for AFB-NSLA.
+- **Self-checking with half of the memory works as expected on five datasets, but not on NSL-KDD.** Measured per pattern before and after, the overstatement on the five
+  datasets falls from 12.6 to 4.0 (ER), 8.0 to 3.2 (DER++) and 7.0 to 2.6 (Replay+EWC) points; over all six from 16.8 to 8.5, 11.2 to 7.4 and 11.6 to 7.0. Macro-F1 changes by -1.0,
+  +0.2 and -0.6 points, recall per flow on older families by -2.4, -1.7 and -0.9 points. We recommend the split.
+  *Correction: the first version of this paragraph said that true recall falls by 4 to 8 points and did not recommend the split. It had compared recall per flow with recall per pattern.*
+- **Hidden attacks:** at 20 % without the filter macro-F1 is 81.3 for ours and 81.8 for AFB-NSLA, and recall per flow on older families 82.5 (ours), 81.8 (AFB-NSLA), 76.3 (DER++), 70.2
+  (Replay+EWC), 62.6 (ER) and 56.8 (incremental forest). With the filter the methods are level: 88.8 (ours), 88.6 (Replay+EWC), 88.5 (DER++), 88.3 (AFB-NSLA). So there is an advantage only
+  without the filter, and we claim none in robustness. *The expectation above, that filtered baselines keep 1 to 2 points more recall than ours, rested on the same mix-up of units: measured
+  per flow, they were level on the validation rows too (94.5 for ours, 94.3 for Replay+EWC, 93.8 for ER, 93.1 for DER++).*
+  Small families run out of flows: the setting of 20 % reaches 2.0 % on CIC-IDS2017 and 17 to 20 % on the other datasets (`code/extra.py hidden`).
 - **Long stream (33 tasks):** ours loses in macro-F1 (70.3 against 74.2 for DER++ and 74.1 for the incremental forest), and overstates by 0.4 points against
   9.3 to 18.2.
-- **Not run yet:** SSF on the new test, the memory-size check on validation rows, and the timing.
+- **The audit is safe, not sharp.** It errs on the low side. Counting errors in both directions, it is off by 12.2 points on average (7.3 without NSL-KDD), against 8.4 (4.7) for DER++ and
+  9.2 (4.3) for Replay+EWC. The expectations mention the low reports on CICIoT2023, but not this comparison. The report now
+  shows the absolute error next to the overstatement.
+- **Why NSL-KDD fails** (`code/extra.py types`, made after the test to explain it): on DoS and Probe attacks of types that occur in training the recall is 97.0 and 99.8 %, close to the
+  reported 100.0 and 99.0 %. On types that do not occur in training it is 11.7 and 44.2 %, and these are 23 and 54 % of the test attacks. For R2L only 10 % of the training patterns belong
+  to types that the test set contains at all.
+- **Larger memories** (`code/extra.py memory`, validation rows, 3 seeds): with 5,000 instead of 200 stored flows the overstatement of ER, DER++ and Replay+EWC falls from 6.1, 4.5 and 3.3 to
+  1.7, 2.0 and 1.8 points on average. On CICIoT2023 it stays at 7.2 to 8.9 points.
+- **Changed after the test:** `report.py` compares the recall of methods per flow throughout and shows the absolute error. `compare_ssf.py` got a fix for a crash in the authors' code (exactly
+  one flow left for a pseudo-label) before any SSF test result existed; it only affects calls that crashed before. New hash: 5223ce35ddb2fdd0.
