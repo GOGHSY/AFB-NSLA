@@ -10,8 +10,10 @@ Needs torch and matplotlib. The model, contrastive loss, drift test, mask optimi
 selection are the authors' functions. This file only feeds them our streams: Task 0 is the labelled
 initial set, and every later task arrives in intervals. SSF works under a different budget: it keeps
 as many flows as Task 0 has, but only ``labels`` of the later flows are labelled for it.
-The authors train for 200 epochs with SGD at a rate of 0.001; we use 40 epochs at up to 30 times that
-rate, chosen on validation data, and their UNSW-NB15 variant (with a classifier) on every dataset.
+The authors train for 200 epochs, and 20 or 180 per interval, with SGD at a rate of 0.001. We use 40 and
+8 epochs at 1 to 30 times that rate, and their UNSW-NB15 variant (with a classifier) on every dataset.
+The rate, one of their two published settings and the scaling of the features (ours or theirs) are
+chosen on tuning streams. Unlike in their script, SSF never adapts to test flows.
 """
 
 import argparse
@@ -31,7 +33,7 @@ from benchmark import DATASETS, RESULTS, SEEDS, evaluate, recall_at, stream
 
 # (mask rate old, mask rate new, weight of new samples): the authors' settings for NSL-KDD and UNSW-NB15
 PUBLISHED = [(100.0, 8.0, 3.0), (24.0, 50.0, 60.0)]
-GRID = [dict(masks=m, lr=lr) for m in PUBLISHED for lr in (0.003, 0.01, 0.03)]
+GRID = [dict(masks=m, lr=lr, scale=s) for s in ("standard", "minmax") for m in PUBLISHED for lr in (0.001, 0.003, 0.01, 0.03)]
 LABELS = (0.01, 0.10)  # the published share of labelled flows, and ten times as many
 TUNE_SEEDS = range(1000, 1003)
 
@@ -49,6 +51,12 @@ def run(job):
         ssf.cat = torch.cat
         torch.cat = lambda ts, *a, **k: ssf.cat([t.reshape(1) if t.dim() == 0 else t for t in ts], *a, **k)
     tasks, d = stream(data, seed, kind)
+    if cfg.get("scale") == "minmax":  # the authors' scaling to [0, 1], fitted like theirs on all training flows
+        lo = np.min([t["train"][0].min(0) for t in tasks], axis=0)
+        width = np.max([t["train"][0].max(0) for t in tasks], axis=0) - lo
+        width[width == 0] = 1
+        tasks = [{k: (((t[k][0] - lo) / width).astype(np.float32), t[k][1]) for k in ("train", "val", "shift", "test") if k in t}
+                 for t in tasks]
     old_lr, new_lr, weight = cfg["masks"]
     dev, bce = torch.device("cpu"), torch.nn.BCELoss(reduction="none")
     with contextlib.redirect_stdout(io.StringIO()):  # the authors' functions print a lot
@@ -142,7 +150,7 @@ def main():
             (RESULTS / f"ssf_{data}.json").write_text(json.dumps(rows))
         for l in LABELS:
             for c in GRID:
-                sel = [r for r in rows if r["cfg"] == c and r["labels"] == l]
+                sel = [r for r in rows if json.dumps(r["cfg"]) == json.dumps(c) and r["labels"] == l]
                 if sel:
                     print(f"{data:5s} SSF labels={l:.0%} {c} n={len(sel)} P={sel[0]['params']} memory={sel[0]['memory']} " + " ".join(
                         f"{k}={100*np.mean([r[k] for r in sel]):6.2f}" for k in ("acc", "f1", "tpr", "fpr", "select", "r1") if k in sel[0]), flush=True)

@@ -207,3 +207,12 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   one flow left for a pseudo-label) before any SSF test result existed; it only affects calls that crashed before. New hash: 5223ce35ddb2fdd0.
 - **SSF trains less than published.** The plan of round 4 says "200 epochs at a ten times lower rate". In full: the authors use 200 epochs at first and then 180 (UNSW-NB15) or 20
   (NSL-KDD) per interval at a rate of 0.001. We use 40 and 8 epochs at 0.003, 0.01 or 0.03, chosen on tuning streams.
+- **SSF with the planned grid** (accuracy / macro-F1 with 1 % and with 10 % of the later flows labelled; files in `results/ssf_planned/`): NSL-KDD 73.9/59.0 and 75.6/62.5,
+  UNSW-NB15 82.9/80.1 and 81.3/78.6, CIC-IDS2017 90.5/60.9 and 99.5/87.6, TON_IoT 87.7/85.1 and 93.4/91.5, CSE-CIC-IDS2018 76.2/58.7 and 78.0/62.7, CICIoT2023 76.3/70.4 and
+  77.8/71.0. Ours is significantly better on five datasets with 1 % labels and on four with 10 %; the other differences are not significant.
+- **A second, fairer run of SSF, decided on 2026-12-25 after seeing these results and before the second run.** SSF was unexpectedly weak on the two CIC-IDS datasets, so we checked our
+  adapter. (1) On the authors' own UNSW-NB15 data, with the same split and settings, their script and our adapter agree: 84.8 and 84.1 % accuracy, 83.9 and 83.1 % macro-F1 (3 seeds).
+  (2) The authors scale all features to [0, 1], while our streams are standardised. On tuning data their scaling raises the best selection score on CSE-CIC-IDS2018 from 55.9 to 66.8
+  with 10 % labels and from 52.7 to 55.0 with 1 %. On CIC-IDS2017 it does not help (65.5 to 63.9 and 57.2 to 51.0). A learning rate of 0.1 was never the best choice.
+  We therefore add the authors' scaling and their learning rate of 0.001 to the grid (16 instead of 6 configurations), choose again on the tuning streams of all six datasets,
+  and repeat the test wherever the choice changes. **The paper will show the second run, whatever it gives.** compare_ssf.py is now 22efbaa66f01356d.
