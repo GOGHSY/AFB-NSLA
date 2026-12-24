@@ -37,13 +37,27 @@ UNSW_FAMILIES = [
     ("Fuzzers", "Reconnaissance"),
     ("Analysis", "Backdoor", "Shellcode", "Worms"),
 ]
+IOT_FAMILIES = {  # the seven attack categories of CICIoT2023, one task each
+    "DDoS": ("DDoS-ACK_Fragmentation", "DDoS-HTTP_Flood", "DDoS-ICMP_Flood", "DDoS-ICMP_Fragmentation", "DDoS-PSHACK_Flood",
+             "DDoS-RSTFINFlood", "DDoS-SYN_Flood", "DDoS-SlowLoris", "DDoS-SynonymousIP_Flood", "DDoS-TCP_Flood",
+             "DDoS-UDP_Flood", "DDoS-UDP_Fragmentation"),
+    "DoS": ("DoS-HTTP_Flood", "DoS-SYN_Flood", "DoS-TCP_Flood", "DoS-UDP_Flood"),
+    "Recon": ("Recon-HostDiscovery", "Recon-OSScan", "Recon-PingSweep", "Recon-PortScan", "VulnerabilityScan"),
+    "Web": ("Backdoor_Malware", "BrowserHijacking", "CommandInjection", "SqlInjection", "Uploading_Attack", "XSS"),
+    "Brute force": ("DictionaryBruteForce",),
+    "Spoofing": ("DNS_Spoofing", "MITM-ArpSpoofing"),
+    "Mirai": ("Mirai-greeth_flood", "Mirai-greip_flood", "Mirai-udpplain"),
+}
+IOT_BENIGN = ("BenignTraffic", "BenignTraffic1", "BenignTraffic2", "BenignTraffic3")
 TASK_NAMES = {
     "nsl": ["DoS", "Probe", "R2L", "U2R"],
     "unsw": ["Generic", "Expl.+DoS", "Fuzz.+Recon", "Rare"],
     "cic": ["Brute force", "Web attack", "Botnet", "DDoS"],
     "ton": ["DoS+DDoS", "Scan+MITM", "Inj.+Pwd+XSS", "Backd.+Ransom"],
     "cic18": ["Brute force", "DDoS", "Web attack", "Botnet"],
+    "iot": list(IOT_FAMILIES),
 }
+BY_DAY = ("cic", "cic18", "iot")  # benign rows belong to a task by capture time, as -1 - task
 
 
 def _row_hash(X):
@@ -157,6 +171,60 @@ def _raw_ton():
             np.where(f < 0, g, df["type"].astype(str) + "/" + g).astype("U40"))
 
 
+def _iot_file(name):
+    """First capture file of an attack type (their names are irregular), or a benign capture."""
+    if name in IOT_BENIGN:
+        return f"ciciot2023/Benign_Final__{name}.parquet"
+    return f"ciciot2023/{name}__{name}{ {'DDoS-HTTP_Flood': '-', 'DDoS-ICMP_Flood': '1'}.get(name, '')}.parquet"
+
+
+def _stack8(col):
+    """Eight-bin payload histograms. They are missing only for lone TCP packets without payload: all zeros."""
+    return np.stack([np.zeros(8) if v is None else np.asarray(v, float) for v in col])
+
+
+def _iot_read(name, pool=None, seed=0):
+    """Flow statistics of one capture. No address, port, name or time is used as a feature."""
+    import pyarrow.parquet as pq
+
+    hist = ["sphistsize", "sphistipt", "dphistsize", "dphistipt"]
+    num = ["packets", "packets_rev", "bytes", "bytes_rev", "duration"]
+    pf, rng = pq.ParquetFile(resolve_data_file(_iot_file(name))), np.random.default_rng(seed)
+    n = pf.metadata.num_row_groups
+    groups = np.unique(np.linspace(0, n - 1, min(n, 10)).astype(int))  # evenly spaced over the capture
+    parts = []
+    for g in groups:
+        tab = pf.read_row_group(int(g), columns=num + hist + ["protocol", "tcp_flags", "tcp_flags_rev", "dst_port", "ts_start"])
+        if pool:
+            k = min(len(tab), int(np.ceil(pool / len(groups))))
+            tab = tab.take(np.sort(rng.choice(len(tab), k, False)))
+        df = tab.to_pandas()
+        bits = [((df[c].to_numpy(int)[:, None] >> np.arange(8)) & 1) for c in ("tcp_flags", "tcp_flags_rev")]
+        proto = df["protocol"].to_numpy(int)[:, None] == np.array([1, 2, 6, 17])
+        parts.append((np.hstack([df[num].to_numpy(float), proto, *bits, *(_stack8(df[h]) for h in hist)]).astype(float),
+                      df["dst_port"].to_numpy(int), df["ts_start"].to_numpy(float)))
+    return tuple(np.concatenate(p) for p in zip(*parts))
+
+
+def _raw_iot(pool=10_000):
+    """CICIoT2023: at most ``pool`` flows per attack type; all benign flows, in time order."""
+    Xs, fs, gs = [], [], []
+    for t, names in enumerate(IOT_FAMILIES.values()):
+        for i, a in enumerate(names):
+            X = _iot_read(a, pool, seed=100 * t + i)[0]
+            Xs.append(X)
+            fs.append(np.full(len(X), t))
+            gs.append(np.full(len(X), a, dtype="U40"))
+    X, port, ts = (np.concatenate(p) for p in zip(*(_iot_read(b) for b in IOT_BENIGN)))
+    task = np.empty(len(X), int)
+    for t, rows in enumerate(np.array_split(np.argsort(ts, kind="stable"), len(IOT_FAMILIES))):
+        task[rows] = t
+    Xs.append(X)
+    fs.append(-1 - task)
+    gs.append(np.where(port < 1024, port.astype(str), np.char.add("hi", (port // 4096).astype(str))).astype("U40"))
+    return np.vstack(Xs), np.concatenate(fs), np.concatenate(gs)
+
+
 def _cached(name, fn):
     root = Path(os.environ.get("AFB_NSLA_DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
     path = root / "cache" / f"{name}_v2.npz"
@@ -169,7 +237,7 @@ def _cached(name, fn):
         return [z[f"a{i}"] for i in range(len(z.files))]
 
 
-RAW = {"nsl": _raw_nsl, "unsw": _raw_unsw, "cic": _raw_cic, "cic18": _raw_cic18, "ton": _raw_ton}
+RAW = {"nsl": _raw_nsl, "unsw": _raw_unsw, "cic": _raw_cic, "cic18": _raw_cic18, "ton": _raw_ton, "iot": _raw_iot}
 
 
 def _subsample(rng, idx, f, cap):
@@ -189,12 +257,14 @@ def _split_tasks(name, seed, rng, cap):
         (X, f, g), u = data, _side(_near_key(data[0]), seed, 1)
         Xte, fte = X, f
 
+    n_tasks = len(TASK_NAMES[name])
+
     def tasks_of(f, rows):
-        if name in ("cic", "cic18"):
+        if name in BY_DAY:
             day = np.where(f >= 0, f, -1 - f)
-            return [_subsample(rng, rows[day[rows] == t], f, cap) for t in range(4)]
-        ben = np.array_split(rng.permutation(rows[f[rows] < 0]), 4)
-        return [np.concatenate([ben[t], rows[f[rows] == t]]) for t in range(4)]
+            return [_subsample(rng, rows[day[rows] == t], f, cap) for t in range(n_tasks)]
+        ben = np.array_split(rng.permutation(rows[f[rows] < 0]), n_tasks)
+        return [np.concatenate([ben[t], rows[f[rows] == t]]) for t in range(n_tasks)]
 
     everything = tasks_of(f, np.arange(len(f)))
     if len(data) == 5:

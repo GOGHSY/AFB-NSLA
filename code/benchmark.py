@@ -3,8 +3,10 @@
     python code/benchmark.py tune  --data nsl unsw cic     # writes results/tuned.json
     python code/benchmark.py final --data nsl unsw cic     # writes results/final_<data>.json
     python code/benchmark.py ablate --data nsl unsw cic    # writes results/ablate_<data>.json
+    python code/benchmark.py budget --data nsl unsw cic    # writes results/budget_<data>.json
 
-`tune` sees training files only. Every model may use up to 8,000 parameters.
+`tune` sees training files only. Every network may use up to 8,000 parameters; the boosted trees
+(TREES) have no such limit. `--methods` restricts `final` to some methods and keeps the other rows.
 """
 
 import os
@@ -21,15 +23,16 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from sklearn.metrics import average_precision_score
+from sklearn.metrics import average_precision_score, roc_curve
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from learners import AFBNSLA, PublishedAFBNSLA, SingleHead, SlicePath
+from learners import AFBNSLA, BoostedTrees, GroupCalibrated, PublishedAFBNSLA, SingleHead, SlicePath
 from nids_data import load_stream, load_tuning_stream
 
 RESULTS = Path(__file__).resolve().parent.parent / "results"
-DATASETS = ["nsl", "unsw", "cic", "ton", "cic18"]
-MAX_PARAMS, TASKS = 8000, 4
+DATASETS = ["nsl", "unsw", "cic", "ton", "cic18", "iot"]
+MAX_PARAMS = 8000
+BUDGETS = (0.01, 0.05, 0.10)  # total false-alarm budgets of the optional alarm-budget mode
 SEEDS = range(20, 30)  # reporting seeds
 TUNING_SEEDS = range(1000, 1008)
 CALIB = [None, ("set", 0.01), ("set", 0.03), ("limit", 0.01), ("limit", 0.03)]
@@ -55,12 +58,17 @@ AFB_GRID = [dict(core=None, limit=e, pos_cap=c) for e in (None, 0.01, 0.03, 0.05
     for k in CORES for f in ("mean", "min") for c in (1.0, 5.0) for q in (None, ("set", 0.03))
 ]
 METHODS = [*GRIDS, "afb"]
+# Boosted trees: refitted with 200 stored flows, fitted on all data, or one frozen ensemble per task.
+TREES = {"hgb": "replay", "hgb_joint": "joint", "hgb_spec": "spec"}
+TREE_GRID = dict(tree=[(0.1, 15), (0.1, 31), (0.05, 31), (0.2, 31)], **SHARED)
+JOINT = ("joint", "hgb_joint")
 
 
 def configs(method):
     if method == "afb":
         return AFB_GRID
-    return [dict(zip(GRIDS[method], v)) for v in itertools.product(*GRIDS[method].values())]
+    grid = TREE_GRID if method in TREES else GRIDS[method]
+    return [dict(zip(grid, v)) for v in itertools.product(*grid.values())]
 
 
 def ablations(cfg, rows):
@@ -82,27 +90,33 @@ def ablations(cfg, rows):
     return plan
 
 
-def build(method, d, seed, cfg):
+def build(method, d, seed, cfg, n_tasks=4):
     cfg = {k: tuple(v) if isinstance(v, list) else v for k, v in cfg.items()}
+    if "group_eps" in cfg:
+        eps = cfg.pop("group_eps")
+        return GroupCalibrated(build(method, d, seed, cfg, n_tasks), eps, seed)
+    if method in TREES:
+        return BoostedTrees(TREES[method], seed=seed, **cfg)
     if method == "afb_v1":
         return PublishedAFBNSLA(d, seed=seed)
     if method == "afb":
-        return build_afb(d, seed, **cfg)
+        return build_afb(d, seed, n_tasks=n_tasks, **cfg)
     if "ab" in cfg:
         cfg["alpha"], cfg["beta"] = cfg.pop("ab")
     return SingleHead(d, (MAX_PARAMS - 1) // (d + 2), method, seed=seed, **cfg)
 
 
-def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_space=True, drop=None, h=32):
+def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_space=True, drop=None, h=32, n_tasks=4, budget=None):
     """Splits the budget evenly between the paths. ``drop`` builds the ablation controls:
     'slices' keeps only the half-size core, 'twin' replaces the slices by a second core."""
-    budget, n = MAX_PARAMS // (2 if core else 1), TASKS - 1
+    size, n = MAX_PARAMS // (2 if core else 1), n_tasks - 1
 
     def make_core(s):
-        return SingleHead(d, (budget - 1) // (d + 2), core[0], seed=s, pos_cap=pos_cap, lam=core[1])
+        return SingleHead(d, (size - 1) // (d + 2), core[0], seed=s, pos_cap=pos_cap, lam=core[1])
 
-    rank = (budget - (h * (d + 2) + 1) - n * (h + 1)) // (n * (d + h + 1))
-    stable = SlicePath(d, h=h, rank=rank, n_slices=n, seed=seed + 500, limit=limit, pos_cap=pos_cap, null_space=null_space)
+    rank = (size - (h * (d + 2) + 1) - n * (h + 1)) // (n * (d + h + 1))
+    stable = SlicePath(d, h=h, rank=rank, n_slices=n, seed=seed + 500, limit=limit, pos_cap=pos_cap,
+                       null_space=null_space, budget=budget)
     if drop:
         stable = make_core(seed + 500) if drop == "twin" else None
     return AFBNSLA(stable, make_core(seed) if core else None, fusion, calib)
@@ -123,16 +137,47 @@ def evaluate(s, y):
                 pr=average_precision_score(a, s))
 
 
+def recall_at(s, y, fpr=0.01):
+    """Highest recall that any threshold reaches without exceeding the given false-positive rate."""
+    f, r, _ = roc_curve(y, s)
+    return float(r[f <= fpr].max())
+
+
+def benign_alarms(model, tasks, split):
+    """False-alarm rate over all benign flows, and over distinct groups of near-identical ones."""
+    X = np.concatenate([t[split][0][t[split][1] == 0] for t in tasks])
+    a = model.score(X) > 0
+    k = np.unique(np.round(X, 2), axis=0, return_inverse=True)[1].ravel()
+    return float(a.mean()), float((np.bincount(k, a) / np.bincount(k)).mean())
+
+
+@functools.lru_cache(maxsize=2)
+def fitted_trees(data, method, tree, pos_cap, seed):
+    """Fitted once for all threshold rules, which do not affect the fit. Tuning streams only."""
+    tasks, d = stream(data, seed, "tune")
+    model = build(method, d, seed, dict(tree=tree, pos_cap=pos_cap))
+    if method in JOINT:
+        tasks = [{"train": tuple(np.concatenate([t["train"][i] for t in tasks]) for i in (0, 1))}]
+    for t in tasks:
+        model.fit_task(*t["train"])
+    return model
+
+
 def run(job):
     data, method, cfg, seed, kind = job
     tasks, d = stream(data, seed, kind)
     split = "val" if kind == "tune" else "test"
-    model, T = build(method, d, seed, cfg), len(tasks)
+    T, shared = len(tasks), method in TREES and kind == "tune"
+    if shared:
+        model = fitted_trees(data, method, tuple(cfg["tree"]), cfg["pos_cap"], seed)
+        model.calib = cfg["calib"]
+    else:
+        model = build(method, d, seed, cfg, T)
     acc, rec = np.full((T, T), np.nan), np.full((T, T), np.nan)
-    if method == "joint":
+    if method in JOINT and not shared:
         model.fit_task(*(np.concatenate([t["train"][i] for t in tasks]) for i in (0, 1)))
-    for t in range(T):
-        if method != "joint":
+    for t in () if shared else range(T):
+        if method not in JOINT:
             model.fit_task(*tasks[t]["train"])
         for j in range(t + 1):
             m = evaluate(model.score(tasks[j][split][0]), tasks[j][split][1])
@@ -143,9 +188,12 @@ def run(job):
         return float(np.mean([np.nanmax(R[j : T - 1, j]) - R[-1, j] for j in range(T - 1)]))
 
     out = {k: float(np.mean([p[k] for p in per])) for k in per[0]}
-    out.update(cf=forgetting(acc), rf=forgetting(rec), params=int(model.param_count()),
+    out.update(cf=None if shared else forgetting(acc), rf=None if shared else forgetting(rec), params=int(model.param_count()),
                per_acc=[float(p["acc"]) for p in per], per_tpr=[float(p["tpr"]) for p in per],
                per_fpr=[float(p["fpr"]) for p in per])
+    if kind != "tune":
+        out["r1"] = float(np.mean([recall_at(model.score(t[split][0]), t[split][1]) for t in tasks]))
+        out["flow_fpr"], out["group_fpr"] = benign_alarms(model, tasks, split)
     if kind == "tune":
         sh = [evaluate(model.score(t["shift"][0]), t["shift"][1]) for t in tasks if len(t["shift"][1])]
         tpr = [m["tpr"] for m, t in zip(sh, tasks) if t["shift"][1].sum() >= 5]
@@ -154,10 +202,22 @@ def run(job):
     return dict(data=data, method=method, cfg=cfg, seed=seed, **out)
 
 
+def run_batch(jobs):
+    return [run(j) for j in jobs]
+
+
 def run_all(jobs, workers):
-    jobs = sorted(jobs, key=lambda j: (j[0], j[3], j[4]))  # keep each stream's jobs together
+    """Batches keep the jobs of one stream together, and tree jobs that can share a fit."""
+    jobs, batches = sorted(jobs, key=lambda j: (j[0], j[3], j[4])), []
+    nets = [j for j in jobs if j[1] not in TREES]
+    size = max(1, len(nets) // (workers * 6))
+    shared = {}
+    for j in jobs:
+        if j[1] in TREES:
+            shared.setdefault((j[0], j[1], j[3], j[4], key("", [j[2]["tree"], j[2]["pos_cap"]])), []).append(j)
+    batches = list(shared.values()) + [nets[i : i + size] for i in range(0, len(nets), size)]
     with ProcessPoolExecutor(workers) as ex:
-        return list(ex.map(run, jobs, chunksize=max(1, len(jobs) // (workers * 6))))
+        return [r for b in ex.map(run_batch, batches) for r in b]
 
 
 def key(method, cfg):
@@ -194,7 +254,7 @@ def select_afb(rows):
     return cored if gain.mean() > se else plain
 
 
-def tune(data, workers, old=(), keep=8):
+def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
     """Two rounds: every configuration on one seed, then the best ``keep`` per method on all seeds.
 
     ``old`` holds rows of an earlier, interrupted or smaller run; matching jobs are not repeated.
@@ -206,52 +266,74 @@ def tune(data, workers, old=(), keep=8):
         rows.extend(run_all([j for j in jobs if (key(j[1], j[2]), j[3]) not in done], workers))
 
     first = TUNING_SEEDS[0]
-    add([(data, m, c, first, "tune") for m in METHODS for c in configs(m)])
+    add([(data, m, c, first, "tune") for m in methods for c in configs(m)])
     one = [r for r in rows if r["seed"] == first]
-    short = {m: ranked(one, m, configs(m))[:keep] for m in METHODS}
+    short = {m: ranked(one, m, configs(m))[:keep] for m in methods}
     # AFB-NSLA has two model types; the ablation needs the best of each on all seeds.
-    for has_core in (False, True):
+    for has_core in (False, True) if "afb" in methods else ():
         c = ranked(one, "afb", [c for c in AFB_GRID if bool(c["core"]) == has_core])[0]
         short["afb"] += [c] if c not in short["afb"] else []
-    add([(data, m, c, s, "tune") for m in METHODS for c in short[m] for s in TUNING_SEEDS])
+    add([(data, m, c, s, "tune") for m in methods for c in short[m] for s in TUNING_SEEDS])
     best = {}
-    for m in METHODS:
+    for m in methods:
         best[m] = select_afb(rows) if m == "afb" else ranked(rows, m, short[m])[0]
         sel = [r for r in rows if key(r["method"], r["cfg"]) == key(m, best[m])]
         print(f"{data:5s} {m:7s} n={len(sel)} val " + " ".join(f"{k}={100*np.mean([r[k] for r in sel]):6.2f}" for k in ("select", "f1", "acc", "tpr", "fpr", "shift")), best[m], flush=True)
     return best, rows
 
 
+def budget_plan(best, rows):
+    """The slice path in alarm-budget mode, against replay baselines given the same calibration."""
+    plain = best_config(rows, [c for c in AFB_GRID if not c["core"]])
+    plan = {"afb": best["afb"], "derpp": best["derpp"], "ewc": best["ewc"]}
+    for e in BUDGETS:
+        plan[f"afb:budget{e:g}"] = {**plain, "limit": None, "budget": e}
+        plan[f"derpp:budget{e:g}"] = {**best["derpp"], "calib": None, "group_eps": e}
+        plan[f"ewc:budget{e:g}"] = {**best["ewc"], "calib": None, "group_eps": e}
+    return plan
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["tune", "final", "ablate"])
+    ap.add_argument("stage", choices=["tune", "final", "ablate", "budget"])
     ap.add_argument("--data", nargs="+", default=DATASETS, choices=DATASETS)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--resume", action="store_true", help="tune: reuse rows of an existing tuning log")
     ap.add_argument("--dedup", action="store_true", help="drop test rows whose features also occur in training")
+    ap.add_argument("--methods", nargs="+", choices=[*METHODS, *TREES, "afb_v1"], help="tune, final: only these methods")
     a = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
     for data in a.data:
         path = RESULTS / f"tuned_{data}.json"
         if a.stage == "tune":
             log = RESULTS / f"tuning_log_{data}.json"
-            best, rows = tune(data, a.workers, json.loads(log.read_text()) if a.resume and log.exists() else ())
+            old = json.loads(log.read_text()) if a.resume and log.exists() else ()
+            best, rows = tune(data, a.workers, old, methods=a.methods or (*METHODS, *TREES))
+            if a.methods and path.exists():  # keep the choices already made for the other methods
+                best = {**json.loads(path.read_text()), **best}
             path.write_text(json.dumps(best, indent=1))
             log.write_text(json.dumps(rows))
             continue
         best = json.loads(path.read_text())
         plan = {**best, "afb_v1": {}}
+        if a.methods:
+            plan = {m: plan[m] for m in a.methods}
         if a.stage == "ablate":
             plan = {"afb": best["afb"], **{f"afb:{k}": v for k, v in ablations(best["afb"], json.loads((RESULTS / f"tuning_log_{data}.json").read_text())).items()}}
+        if a.stage == "budget":
+            plan = budget_plan(best, json.loads((RESULTS / f"tuning_log_{data}.json").read_text()))
         kind = "dedup" if a.dedup else "test"
         rows = run_all([(data, m.split(":")[0], c, s, kind) for m, c in plan.items() for s in SEEDS], a.workers)
         names = {key(m.split(":")[0], c): m for m, c in reversed(plan.items())}
         for r in rows:
             r["variant"] = names[key(r["method"], r["cfg"])]
-        (RESULTS / f"{a.stage}_{data}{'_dedup' if a.dedup else ''}.json").write_text(json.dumps(rows))
+        dest = RESULTS / f"{a.stage}_{data}{'_dedup' if a.dedup else ''}.json"
+        if a.methods and dest.exists():
+            rows += [r for r in json.loads(dest.read_text()) if r["variant"] not in plan]
+        dest.write_text(json.dumps(rows))
         for m in plan:
             sel = [r for r in rows if key(r["method"], r["cfg"]) == key(m.split(":")[0], plan[m])]
-            print(f"{data:5s} {m:18s} P={sel[0]['params']} " + " ".join(f"{k}={100*np.mean([r[k] for r in sel]):6.2f}±{100*np.std([r[k] for r in sel], ddof=1):4.2f}" for k in ("acc", "f1", "tpr", "fpr", "pr", "cf", "rf")), flush=True)
+            print(f"{data:5s} {m:18s} P={sel[0]['params']} " + " ".join(f"{k}={100*np.mean([r[k] for r in sel]):6.2f}±{100*np.std([r[k] for r in sel], ddof=1):4.2f}" for k in ("acc", "f1", "tpr", "fpr", "pr", "r1", "cf", "rf", "flow_fpr", "group_fpr")), flush=True)
 
 
 if __name__ == "__main__":

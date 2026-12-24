@@ -12,7 +12,7 @@ import benchmark
 import nids_data
 from benchmark import AFB_GRID, MAX_PARAMS, METHODS, ablations, build, configs, evaluate
 from fb_nsla_real import binary_pr_auc
-from learners import AFBNSLA, SingleHead, SlicePath, fpr_offset
+from learners import AFBNSLA, AlarmBudget, BoostedTrees, GroupCalibrated, SingleHead, SlicePath, fpr_offset, withhold_groups
 
 D = 20
 
@@ -170,6 +170,14 @@ def test_metrics_match_sklearn():
     assert binary_pr_auc(y, s) == pytest.approx(average_precision_score(y, s))
 
 
+def test_seven_task_models_respect_the_budget():
+    for cfg in configs("afb"):
+        m = build("afb", 57, 0, cfg, n_tasks=7)
+        stable = m.paths[0]
+        final = m.param_count() + stable.r_max // stable.rank * (stable.h + 1)  # heads of the six later slices
+        assert 0.9 * MAX_PARAMS < final <= MAX_PARAMS
+
+
 def test_split_keeps_near_duplicates_together():
     X = np.repeat(np.random.default_rng(0).integers(10, 99, size=(2000, 4)) * 1.0, 3, axis=0)
     X *= 1 + np.tile([0.0, 1e-4, -1e-4], 2000)[:, None]
@@ -179,7 +187,7 @@ def test_split_keeps_near_duplicates_together():
     assert not np.array_equal(u, nids_data._side(nids_data._near_key(X), 1, 1).reshape(-1, 3))
 
 
-DATASETS = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78}
+DATASETS = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78, "iot": 57}
 
 
 @pytest.mark.parametrize("data", DATASETS)
@@ -189,7 +197,7 @@ def test_streams_have_no_leakage(data):
         tuning, _ = nids_data.load_tuning_stream(data, seed=0, cap=20_000)
     except FileNotFoundError:
         pytest.skip(f"{data} not downloaded")
-    assert d == DATASETS[data] and len(tasks) == len(tuning) == 4
+    assert d == DATASETS[data] and len(tasks) == len(tuning) == len(nids_data.TASK_NAMES[data])
     assert abs(tasks[0]["train"][0].mean()) < 0.05  # normalised on Task 0
 
     if data not in ("nsl", "unsw"):  # these two have official test files, used as they are
@@ -211,3 +219,88 @@ def test_tuning_never_reads_the_official_test_files(monkeypatch):
     for x, y in zip(a, b):
         for k in x:
             np.testing.assert_array_equal(x[k][0], y[k][0])
+
+
+# ---- alarm-budget mode and tree baselines ----
+
+
+def test_alarm_budget_is_never_overspent():
+    rng, led, spent = np.random.default_rng(0), AlarmBudget(0.05), 0.0
+    for _ in range(60):
+        before = led.left
+        led.offset(rng.normal(size=400), rng.random(400) < 0.02)
+        spent += before - led.left
+        assert led.left >= 0
+    assert spent <= 0.05 + 1e-12
+
+
+def test_alarm_budget_holds_on_average_over_many_tasks():
+    rng, T, n, m = np.random.default_rng(1), 30, 400, 4000
+    rates = []
+    for _ in range(60):
+        mix = rng.normal(size=(T, 4))
+        draw = lambda k: 0.6 * rng.normal(size=(k, 4)) @ mix.T + rng.normal(size=(k, T))
+        led, cs, test, alarm = AlarmBudget(0.05), [], draw(m), np.zeros(m, bool)
+        for t in range(T):
+            C = draw(n)
+            flagged = (C[:, :t] > np.array(cs)).any(1) if t else np.zeros(n, bool)
+            cs.append(led.offset(C[:, t], flagged))
+            alarm |= test[:, t] > cs[-1]
+        rates.append(alarm.mean())
+    assert np.mean(rates) <= 0.05 + 2 * np.std(rates, ddof=1) / np.sqrt(len(rates))
+
+
+def test_withheld_groups_do_not_leak_into_training():
+    rng = np.random.default_rng(2)
+    base = rng.normal(size=(200, D)).round(1).astype(np.float32)
+    X = np.repeat(base, rng.integers(1, 30, 200), axis=0)
+    y = np.zeros(len(X), int)
+    y[:50] = 1
+    Xt, yt, C = withhold_groups(rng, X, y)
+    rows = lambda A: {tuple(r) for r in np.round(A, 2)}
+    assert len(rows(C)) == len(C)  # one representative per group
+    assert not rows(C) & rows(Xt[yt == 0])
+    assert (yt == 1).sum() == 50  # attacks are never withheld
+
+
+def test_budget_mode_never_loses_a_detection_and_stores_at_most_200_benign_flows(tasks):
+    m = SlicePath(D, h=16, rank=4, epochs=3, budget=0.05)
+    X, prev, first = np.vstack([t[0] for t in tasks]), None, []
+    for Xt, yt in tasks:
+        m.fit_task(Xt, yt)
+        now = m.score(X) > 0
+        assert prev is None or not np.any(prev & ~now)
+        assert m.offsets[: len(first)] == first  # earlier thresholds never move
+        prev, first = now, list(m.offsets)
+        assert len(m.buf) <= 200 and not m.buf.data()[1].any()
+    assert m.ledger.left >= 0
+
+
+def test_group_calibrated_baseline_only_raises_its_threshold(tasks):
+    m = GroupCalibrated(SingleHead(D, 16, "er", epochs=3), 0.05)
+    for t in tasks:
+        m.fit_task(*t)
+        assert m.offset >= 0.0
+
+
+@pytest.mark.parametrize("mode", ["replay", "joint", "spec"])
+def test_boosted_trees(tasks, mode):
+    m = BoostedTrees(mode, calib=("limit", 0.03), iters=20)
+    for t in tasks[:2]:
+        m.fit_task(*t)
+    assert len(m.models) == (2 if mode == "spec" else 1)
+    assert (m.buf is not None and len(m.buf) <= 200) == (mode == "replay")
+    assert m.param_count() > 0
+    X, y = tasks[1]
+    assert evaluate(m.score(X), y)["acc"] > 0.9
+
+
+def test_recall_at_fixed_false_positive_rate():
+    s, y = np.arange(200.0), np.r_[np.zeros(100, int), np.ones(100, int)]
+    assert benchmark.recall_at(s, y) == 1.0
+    assert benchmark.recall_at(-s, y) == 0.0
+
+
+def test_iot_families_match_the_published_attack_list():
+    names = [a for f in nids_data.IOT_FAMILIES.values() for a in f]
+    assert len(names) == len(set(names)) == 33 and len(nids_data.IOT_FAMILIES) == 7

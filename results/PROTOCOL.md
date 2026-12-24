@@ -47,3 +47,35 @@ For NSL-KDD the rule was a close call: the validation gain of the core was +2.30
   CSE-CIC-IDS2018 (ties with Replay+EWC, ER, DER++ and GPM+Replay).
 - No baseline was significantly better than AFB-NSLA in accuracy or macro-F1 on any dataset.
 - No further design changes were made, because every test set has now been used.
+
+## Round 4 (plan fixed 2026-12-24 17:04, before any model was tested on CICIoT2023)
+**Purpose.** An untouched dataset with a longer stream, stronger baselines, and an optional alarm-budget mode.
+The main model, its grid and its selection rule are those of round 3, unchanged.
+
+- **New dataset:** CICIoT2023, seven tasks (its seven attack categories). At most 10,000 flows per attack type; all
+  benign flows, divided over the tasks in time order. Addresses, ports, names and times are not used as features.
+  Before this plan we looked only at its schema, row counts and duplicates, and timed five training runs on its
+  training part. Its labels mark whole captures as attacks, so attack rows include background traffic: up to 65 % of
+  the rows of an attack type share a near-duplicate key with benign rows. We keep the published labels.
+- **Frozen files (SHA-256):** learners.py 6c2101ae146a57f5, benchmark.py e3ab6a4d57eb45cf, nids_data.py b30efeaee814137b.
+  24 stored round-3 runs were repeated with these files and were identical.
+- **Primary comparison:** AFB-NSLA against the same eight baselines, all within 8,000 parameters and 200 stored flows.
+  Tuning, seeds (20-29), metrics, tests and the meaning of "outperforms" are as in round 3.
+- **Stronger references, reported separately:** boosted trees without a parameter limit (refitted with 200 stored flows;
+  fitted on all data; one frozen ensemble per task), tuned like the others with 40 configurations, on all six datasets.
+  Also SSF (INFOCOM 2025), a published system, run through its public code, with settings chosen on tuning streams only.
+  The five older test sets are reused for these references. Nothing about AFB-NSLA is chosen from them.
+- **Optional alarm-budget mode:** the slice path with a total false-alarm budget of 1, 5 or 10 %, against DER++ and
+  Replay+EWC calibrated on the same withheld benign groups. Reported on all six datasets with its cost in accuracy.
+  It is not the main model and does not replace it in any table.
+- **Secondary metrics added:** recall at 1 % false positives, and false-alarm rates over flows and over groups of
+  near-identical flows.
+
+### What the validation data showed about the alarm-budget mode, before any test
+- A first version treated flows as independent. With a 10 % budget it reached up to 72 % false alarms on a nine-task
+  TON_IoT stream (one unseen burst of near-identical benign flows) and up to 30 % on CSE-CIC-IDS2018 (benign traffic that
+  changes between days). It was dropped.
+- The final version calibrates on groups of near-identical flows and checks up to 200 stored older benign flows. With a 5 %
+  budget it stayed below 5 % of flows in all 42 validation runs (seven streams, six seeds).
+- It costs accuracy: on validation it was behind the better of DER++ and Replay+EWC on six of seven streams, by 0.2 to 16.6 points.
+- An audit that could withdraw old alarms was tried and dropped, because it never triggered at a 5 % budget.

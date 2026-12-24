@@ -79,6 +79,43 @@ def fpr_offset(z, y, calib):
     return max(0.0, c) if kind == "limit" else c
 
 
+def withhold_groups(rng, X, y, frac=0.2, cap=5000):
+    """Withhold whole groups of near-identical benign flows for calibration.
+
+    Benign traffic arrives in bursts of near-identical flows, so single flows are not
+    exchangeable; groups are a better unit. Returns the remaining rows and one random
+    representative of each withheld group.
+    """
+    ben = np.where(y == 0)[0]
+    k = np.unique(np.round(X[ben], 2), axis=0, return_inverse=True)[1].ravel()
+    n = k.max() + 1
+    out = np.isin(k, rng.permutation(n)[: max(1, min(cap, int(frac * n)))])
+    keep = np.ones(len(y), bool)
+    keep[ben[out]] = False
+    p = rng.permutation(np.where(out)[0])
+    return X[keep], y[keep], X[ben[p[np.unique(k[p], return_index=True)[1]]]]
+
+
+class AlarmBudget:
+    """Total false-alarm budget shared by any number of specialists.
+
+    Each specialist may spend at most half of what is left. It is charged for the new alarms it
+    can cause, min(k, m + 1) / (n + 1), where m of the n calibration groups score above 0.
+    """
+
+    def __init__(self, eps):
+        self.left = eps
+
+    def offset(self, z, flagged):
+        """Offset c >= 0 of a new specialist from its calibration logits; ``flagged``: already alarms."""
+        v = np.where(flagged, -np.inf, z)
+        n, k = len(v), int(np.floor(self.left / 2 * (len(v) + 1)))
+        if k < 1:
+            return np.inf
+        self.left -= min(k, int((v > 0).sum()) + 1) / (n + 1)
+        return max(0.0, float(np.sort(v)[n - k]))
+
+
 class Buffer:
     """Class-stratified replay memory, at most ``cap`` rows split evenly over seen tasks."""
 
@@ -206,8 +243,11 @@ class SlicePath:
     false-positive rate is at most the sum of the slices' rates.
     """
 
-    def __init__(self, d, h=32, rank=8, n_slices=3, seed=0, limit=0.03, pos_cap=1.0, epochs=20, lr=5e-3, null_space=True):
+    def __init__(self, d, h=32, rank=8, n_slices=3, seed=0, limit=0.03, pos_cap=1.0, epochs=20, lr=5e-3, null_space=True, budget=None):
         self.rng = np.random.default_rng([seed, 23])
+        # Optional alarm-budget mode. It replaces the per-slice limit and stores up to 200 benign flows.
+        self.eps, self.ledger = budget, None if budget is None else AlarmBudget(budget)
+        limit = limit if budget is None else None
         self.d, self.h, self.rank, self.r_max = d, h, rank, rank * n_slices
         self.calib = None if limit is None else ("limit", limit)
         self.pos_cap, self.epochs, self.lr, self.null_space = pos_cap, epochs, lr, null_space
@@ -234,6 +274,22 @@ class SlicePath:
         return self.slice_logits(X).max(1)
 
     def fit_task(self, X, y):
+        if self.eps is None:
+            return self._fit(X, y)
+        X, y, C = withhold_groups(self.rng, X, y)
+        flagged = self.score(C) > 0 if self.offsets else np.zeros(len(C), bool)
+        old = self.buf.data()[0] if self.buf is not None else None
+        old_flagged = self.score(old) > 0 if old is not None else None
+        self._fit(X, y)
+        c = self.ledger.offset(self.slice_logits(C)[:, -1], flagged)
+        if old is not None:  # earlier benign traffic may only raise the threshold further
+            v = np.sort(np.where(old_flagged, -np.inf, self.slice_logits(old)[:, -1]))
+            c = max(c, float(v[-max(1, int(self.eps / 4 * (len(v) + 1)))]))
+        self.offsets[-1] = c
+        self.buf = self.buf or Buffer(200)
+        self.buf.add(self.rng, C, np.zeros(len(C), int), np.zeros(len(C), np.float32))
+
+    def _fit(self, X, y):
         w = class_weights(y, self.pos_cap)
         if not self.offsets:
             def grad(b):
@@ -326,6 +382,72 @@ class AFBNSLA:
         for m in self.paths:
             m.fit_task(X, y)
         self.offset = fpr_offset(self._fused(X), y, self.calib)
+
+
+class GroupCalibrated:
+    """Gives a baseline the calibration data of the alarm-budget mode: its threshold is reset
+    after every task to the 1 - eps quantile over withheld benign groups, and never below 0."""
+
+    def __init__(self, model, eps, seed=0):
+        self.m, self.eps, self.rng, self.offset = model, eps, np.random.default_rng([seed, 29]), 0.0
+
+    @property
+    def buf(self):
+        return self.m.buf
+
+    def param_count(self):
+        return self.m.param_count()
+
+    def fit_task(self, X, y):
+        X, y, C = withhold_groups(self.rng, X, y)
+        self.m.fit_task(X, y)
+        z = np.sort(self.m.score(C))
+        self.offset = max(0.0, float(z[-max(1, int(self.eps * (len(z) + 1)))]))
+
+    def score(self, X):
+        return self.m.score(X) - self.offset
+
+
+class BoostedTrees:
+    """Gradient-boosted trees, not limited to 8,000 parameters.
+
+    ``mode``: 'replay' refits on each task plus 200 stored flows, 'joint' is fitted once on all
+    data, 'spec' keeps one frozen ensemble per task and takes the maximum, as the slice path does.
+    Trees overfit their training rows, so thresholds always come from withheld benign groups.
+    ``calib`` can therefore be changed after fitting.
+    """
+
+    def __init__(self, mode, seed=0, tree=(0.1, 31), calib=None, pos_cap=5.0, iters=100):
+        self.mode, self.seed, self.tree, self.calib, self.pos_cap, self.iters = mode, seed, tree, calib, pos_cap, iters
+        self.rng, self.models, self.cal = np.random.default_rng([seed, 31]), [], []
+        self.buf = Buffer(200) if mode == "replay" else None
+
+    def param_count(self):  # a split stores a feature and a threshold, a leaf stores a value
+        nodes = [p.nodes["is_leaf"] for m in self.models for it in m._predictors for p in it]
+        return int(sum(2 * (1 - a.astype(int)).sum() + a.sum() for a in nodes))
+
+    def fit_task(self, X, y):
+        from sklearn.ensemble import HistGradientBoostingClassifier
+
+        X, y, C = withhold_groups(self.rng, X, y)
+        X0, y0 = X, y
+        if self.buf is not None and len(self.buf):
+            a, b, _ = self.buf.data()
+            k = max(1, len(X) // (4 * len(a)))  # stored flows make up about a fifth of the weight
+            X, y = np.concatenate([X] + [a] * k), np.concatenate([y] + [b] * k)
+        m = HistGradientBoostingClassifier(max_iter=self.iters, learning_rate=self.tree[0], max_leaf_nodes=self.tree[1],
+                                           early_stopping=False, random_state=self.seed)
+        m.fit(X, y, sample_weight=class_weights(y, self.pos_cap))
+        if self.mode != "spec":
+            self.models, self.cal = [], []
+        self.models.append(m)
+        self.cal.append(m.decision_function(C))
+        if self.buf is not None:
+            self.buf.add(self.rng, X0, y0, np.zeros(len(y0), np.float32))
+
+    def score(self, X):
+        offsets = [fpr_offset(z, np.zeros(len(z)), self.calib) for z in self.cal]
+        return np.max([m.decision_function(X) - c for m, c in zip(self.models, offsets)], axis=0)
 
 
 class PublishedAFBNSLA:
