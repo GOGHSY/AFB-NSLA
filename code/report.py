@@ -234,6 +234,30 @@ def low_fpr(R):
     return "\n".join(tex), "\n".join(md)
 
 
+def steps_figure(rows, budgeted):
+    """Two panels: mean false-positive rate and recall over the tasks seen so far, after each task."""
+    series = [("AFB-NSLA", "257de0", "*", rows[OURS]), ("Budget mode, 5\\%", "f47230", "square*", budgeted[f"{OURS}:budget0.05"]),
+              ("DER++", "00b894", "triangle*", rows["derpp"])]
+    n = len(series[0][3][0]["steps"]["fpr"])
+    tex = [rf"\definecolor{{step{i}}}{{HTML}}{{{c.upper()}}}" for i, (_, c, _, _) in enumerate(series)]
+    tex += [r"\begin{tikzpicture}", r"\begin{groupplot}[group style={group size=2 by 1,horizontal sep=9mm}, width=0.57\linewidth, height=43mm,",
+            rf"  xmin=0.7, xmax={n + 0.3}, ymin=0, xtick={{1,...,{n}}}, xlabel={{Tasks learned}}, axis lines=left, axis line style={{black!45,-}},",
+            r"  ymajorgrids, major grid style={black!10}, tick style={draw=none}, every axis label/.append style={font=\scriptsize},",
+            r"  tick label style={font=\scriptsize}, title style={font=\scriptsize,yshift=-1mm},",
+            r"  legend style={draw=none,fill=none,font=\scriptsize,legend columns=3,/tikz/every even column/.append style={column sep=2mm}}]"]
+    for p, (k, title) in enumerate((("fpr", "False-positive rate (\\%)"), ("tpr", "Attack recall (\\%)"))):
+        extra = ",legend to name=stepslegend" if p == 0 else ",ymax=100"
+        tex.append(rf"\nextgroupplot[title={{{title}}}{extra}]")
+        for i, (name, _, mark_, rs) in enumerate(series):
+            v = 100 * np.mean([r["steps"][k] for r in rs], 0)
+            pts = " ".join(f"({t + 1},{x:.2f})" for t, x in enumerate(v))
+            tex.append(rf"\addplot[color=step{i},line width=1pt,mark={mark_},mark size=1.6pt] coordinates {{{pts}}};")
+            if p == 0:
+                tex.append(rf"\addlegendentry{{{name}}}")
+    tex += [r"\end{groupplot}", r"\end{tikzpicture}", r"", r"\ref{stepslegend}"]
+    return "\n".join(tex)
+
+
 def scoreboard(R):
     """Wins / ties / losses of AFB-NSLA against the eight baselines (Holm-corrected, 0.05)."""
     md = ["| Dataset | Metric | Better | Not significant | Worse | Best baseline | Ours |", "|:--|:--|--:|--:|--:|:--|--:|"]
@@ -329,6 +353,8 @@ def main():
         tex, md = fn(*args)
         (TAB / f"{name}.tex").write_text(tex + "\n")
         out += [f"## {title}", "", md, ""]
+    if "iot" in Q and "steps" in R["iot"][OURS][0]:
+        (TAB / "steps.tex").write_text(steps_figure(R["iot"], Q["iot"]) + "\n")
     if U:
         out += ["## Main table with duplicate test rows removed", "", main_table(U)[1], ""]
     (RES / "SUMMARY.md").write_text("\n".join(out))

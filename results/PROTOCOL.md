@@ -88,3 +88,8 @@ The main model, its grid and its selection rule are those of round 3, unchanged.
   It is run with 1 % (published) and 10 % of the later flows labelled, and stores as many flows as Task 0 has.
 - **Files now:** learners.py 7e73d3adc431b6f6, benchmark.py 9e183a7fbb273193, nids_data.py 23e6adb1784b7638, compare_ssf.py 3961dd4c9b66f523.
   The changes add the rule above and move the CICIoT2023 file names to the downloader; the data are byte-identical.
+- **Last changes before testing (2026-12-24 17:29):** a dry run of every planned job on validation rows showed a crash when a very small
+  budget silences every specialist; such offsets are now a large finite number. The false-positive rate and recall after each task are
+  also stored. Neither affects the main model or the baselines. learners.py 28db9802b2bbc0d7, benchmark.py fadb4ec7b563e7f9.
+- **Expectation from validation, noted before the test:** on CICIoT2023 AFB-NSLA is ahead of all eight baselines on withheld attack types, but
+  about 6 points of macro-F1 behind ER, DER++ and Replay+EWC on ordinary validation rows. We expect it to lose there and will report it.

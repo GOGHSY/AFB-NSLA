@@ -236,6 +236,16 @@ def test_alarm_budget_is_never_overspent():
     assert spent <= 0.05 + 1e-12
 
 
+def test_silent_specialists_keep_scores_finite():
+    X, y = make_tasks(T=1, n=300)[0]  # too few flows to certify any alarm at a budget of 0.1%
+    for rule in ("spend", "sidak"):
+        m = SlicePath(D, h=16, rank=4, epochs=2, budget=0.001, rule=rule)
+        m.fit_task(X, y)
+        s = m.score(X)
+        assert np.isfinite(s).all() and not (s > 0).any()
+        assert evaluate(s, y)["pr"] > 0
+
+
 def test_alarm_budget_holds_on_average_over_many_tasks():
     rng, T, n, m = np.random.default_rng(1), 30, 400, 4000
     rates = []

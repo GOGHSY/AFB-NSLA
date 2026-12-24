@@ -8,6 +8,7 @@ continual-learning mechanism rather than from the training recipe.
 import numpy as np
 
 EPS = 1e-8
+SILENT = 1e6  # offset of a specialist that may never fire; finite, so that scores can still be ranked
 
 
 def sigmoid(z):
@@ -111,7 +112,7 @@ class AlarmBudget:
         v = np.where(flagged, -np.inf, z)
         n, k = len(v), int(np.floor(self.left / 2 * (len(v) + 1)))
         if k < 1:
-            return np.inf
+            return SILENT
         self.left -= min(k, int((v > 0).sum()) + 1) / (n + 1)
         return max(0.0, float(np.sort(v)[n - k]))
 
@@ -121,7 +122,7 @@ def sidak_offsets(cal, eps):
     false-alarm rate 1 - (1 - eps)^(1/T), so all thresholds rise whenever a specialist is added."""
     a = 1.0 - (1.0 - eps) ** (1.0 / len(cal))
     k = [int(np.floor(a * (len(z) + 1))) for z in cal]  # cal holds sorted calibration logits
-    return [float(z[len(z) - i]) if i else np.inf for z, i in zip(cal, k)]
+    return [float(z[len(z) - i]) if i else SILENT for z, i in zip(cal, k)]
 
 
 class Buffer:

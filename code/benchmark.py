@@ -174,7 +174,7 @@ def run(job):
         model.calib = cfg["calib"]
     else:
         model = build(method, d, seed, cfg, T)
-    acc, rec = np.full((T, T), np.nan), np.full((T, T), np.nan)
+    acc, rec, fpr = (np.full((T, T), np.nan) for _ in range(3))
     if method in JOINT and not shared:
         model.fit_task(*(np.concatenate([t["train"][i] for t in tasks]) for i in (0, 1)))
     for t in () if shared else range(T):
@@ -182,7 +182,7 @@ def run(job):
             model.fit_task(*tasks[t]["train"])
         for j in range(t + 1):
             m = evaluate(model.score(tasks[j][split][0]), tasks[j][split][1])
-            acc[t, j], rec[t, j] = m["acc"], m["tpr"]
+            acc[t, j], rec[t, j], fpr[t, j] = m["acc"], m["tpr"], m["fpr"]
     per = [evaluate(model.score(t[split][0]), t[split][1]) for t in tasks]
 
     def forgetting(R):
@@ -195,6 +195,8 @@ def run(job):
     if kind != "tune":
         out["r1"] = float(np.mean([recall_at(model.score(t[split][0]), t[split][1]) for t in tasks]))
         out["flow_fpr"], out["group_fpr"] = benign_alarms(model, tasks, split)
+        # after each task: mean over the tasks seen so far
+        out["steps"] = {k: [float(np.mean(R[t, : t + 1])) for t in range(T)] for k, R in (("acc", acc), ("tpr", rec), ("fpr", fpr))}
     if kind == "tune":
         sh = [evaluate(model.score(t["shift"][0]), t["shift"][1]) for t in tasks if len(t["shift"][1])]
         tpr = [m["tpr"] for m, t in zip(sh, tasks) if t["shift"][1].sum() >= 5]
