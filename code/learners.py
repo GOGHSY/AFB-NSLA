@@ -8,7 +8,7 @@ continual-learning mechanism rather than from the training recipe.
 import numpy as np
 
 EPS = 1e-8
-SILENT = 1e6  # offset of a specialist that may never fire; finite, so that scores can still be ranked
+SILENT = 1e6  # threshold of a model that may never raise an alarm; finite, so that scores can still be ranked
 
 
 def sigmoid(z):
@@ -80,49 +80,27 @@ def fpr_offset(z, y, calib):
     return max(0.0, c) if kind == "limit" else c
 
 
-def withhold_groups(rng, X, y, frac=0.2, cap=5000):
+def withheld_groups(rng, B, frac=0.2, cap=5000):
     """Withhold whole groups of near-identical benign flows for calibration.
 
     Benign traffic arrives in bursts of near-identical flows, so single flows are not
-    exchangeable; groups are a better unit. Returns the remaining rows and one random
+    exchangeable; groups are a better unit. Returns the mask of the withheld rows and one random
     representative of each withheld group.
     """
-    ben = np.where(y == 0)[0]
-    k = np.unique(np.round(X[ben], 2), axis=0, return_inverse=True)[1].ravel()
+    k = np.unique(np.round(B, 2), axis=0, return_inverse=True)[1].ravel()
     n = k.max() + 1
     out = np.isin(k, rng.permutation(n)[: max(1, min(cap, int(frac * n)))])
+    p = rng.permutation(np.where(out)[0])
+    return out, B[p[np.unique(k[p], return_index=True)[1]]]
+
+
+def withhold_groups(rng, X, y):
+    """The rows that remain for training, and the representatives of the withheld groups."""
+    ben = np.where(y == 0)[0]
+    out, reps = withheld_groups(rng, X[ben])
     keep = np.ones(len(y), bool)
     keep[ben[out]] = False
-    p = rng.permutation(np.where(out)[0])
-    return X[keep], y[keep], X[ben[p[np.unique(k[p], return_index=True)[1]]]]
-
-
-class AlarmBudget:
-    """Total false-alarm budget shared by any number of specialists.
-
-    Each specialist may spend at most half of what is left. It is charged for the new alarms it
-    can cause, min(k, m + 1) / (n + 1), where m of the n calibration groups score above 0.
-    """
-
-    def __init__(self, eps):
-        self.left = eps
-
-    def offset(self, z, flagged):
-        """Offset c >= 0 of a new specialist from its calibration logits; ``flagged``: already alarms."""
-        v = np.where(flagged, -np.inf, z)
-        n, k = len(v), int(np.floor(self.left / 2 * (len(v) + 1)))
-        if k < 1:
-            return SILENT
-        self.left -= min(k, int((v > 0).sum()) + 1) / (n + 1)
-        return max(0.0, float(np.sort(v)[n - k]))
-
-
-def sidak_offsets(cal, eps):
-    """Thresholds of IncrementDET (Du et al., 2026): every one of the T specialists gets the
-    false-alarm rate 1 - (1 - eps)^(1/T), so all thresholds rise whenever a specialist is added."""
-    a = 1.0 - (1.0 - eps) ** (1.0 / len(cal))
-    k = [int(np.floor(a * (len(z) + 1))) for z in cal]  # cal holds sorted calibration logits
-    return [float(z[len(z) - i]) if i else SILENT for z, i in zip(cal, k)]
+    return X[keep], y[keep], reps
 
 
 class Buffer:
@@ -252,13 +230,8 @@ class SlicePath:
     false-positive rate is at most the sum of the slices' rates.
     """
 
-    def __init__(self, d, h=32, rank=8, n_slices=3, seed=0, limit=0.03, pos_cap=1.0, epochs=20, lr=5e-3, null_space=True, budget=None, rule="spend"):
+    def __init__(self, d, h=32, rank=8, n_slices=3, seed=0, limit=0.03, pos_cap=1.0, epochs=20, lr=5e-3, null_space=True):
         self.rng = np.random.default_rng([seed, 23])
-        # Optional alarm-budget mode. It replaces the per-slice limit and stores up to 200 benign flows.
-        # rule="sidak" is a comparison: thresholds of all specialists are tightened again at every task.
-        self.eps, self.ledger = budget, None if budget is None else AlarmBudget(budget)
-        self.rule, self.cal = rule, []
-        limit = limit if budget is None else None
         self.d, self.h, self.rank, self.r_max = d, h, rank, rank * n_slices
         self.calib = None if limit is None else ("limit", limit)
         self.pos_cap, self.epochs, self.lr, self.null_space = pos_cap, epochs, lr, null_space
@@ -285,27 +258,6 @@ class SlicePath:
         return self.slice_logits(X).max(1)
 
     def fit_task(self, X, y):
-        if self.eps is None:
-            return self._fit(X, y)
-        X, y, C = withhold_groups(self.rng, X, y)
-        if self.rule == "sidak":
-            self._fit(X, y)
-            self.cal.append(np.sort(self.slice_logits(C)[:, -1]))
-            self.offsets = sidak_offsets(self.cal, self.eps)
-            return
-        flagged = self.score(C) > 0 if self.offsets else np.zeros(len(C), bool)
-        old = self.buf.data()[0] if self.buf is not None else None
-        old_flagged = self.score(old) > 0 if old is not None else None
-        self._fit(X, y)
-        c = self.ledger.offset(self.slice_logits(C)[:, -1], flagged)
-        if old is not None:  # earlier benign traffic may only raise the threshold further
-            v = np.sort(np.where(old_flagged, -np.inf, self.slice_logits(old)[:, -1]))
-            c = max(c, float(v[-max(1, int(self.eps / 4 * (len(v) + 1)))]))
-        self.offsets[-1] = c
-        self.buf = self.buf or Buffer(200)
-        self.buf.add(self.rng, C, np.zeros(len(C), int), np.zeros(len(C), np.float32))
-
-    def _fit(self, X, y):
         w = class_weights(y, self.pos_cap)
         if not self.offsets:
             def grad(b):

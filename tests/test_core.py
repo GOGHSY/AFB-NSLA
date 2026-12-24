@@ -14,7 +14,8 @@ import learners
 import nids_data
 from benchmark import AFB_GRID, MAX_PARAMS, METHODS, ablations, build, configs, evaluate
 from fb_nsla_real import binary_pr_auc
-from learners import AFBNSLA, AlarmBudget, BoostedTrees, GroupCalibrated, SingleHead, SlicePath, fpr_offset, withhold_groups
+from learners import AFBNSLA, BoostedTrees, GroupCalibrated, SingleHead, SlicePath, fpr_offset, withhold_groups
+from tally import IncrementalForest, TallyForest, trust
 
 D = 20
 
@@ -85,7 +86,9 @@ def test_budgets(tasks, method):
             m.epochs = 1
             for X, y in tasks:
                 m.fit_task(np.pad(X, ((0, 0), (0, d - D))), y)
-            assert 0.9 * MAX_PARAMS < m.param_count() <= MAX_PARAMS
+            assert m.param_count() <= MAX_PARAMS
+            if method not in benchmark.FORESTS:  # trees stop growing once their leaves are pure
+                assert m.param_count() > 0.9 * MAX_PARAMS
             if m.buf is not None:
                 assert len(m.buf) <= 200
 
@@ -223,43 +226,7 @@ def test_tuning_never_reads_the_official_test_files(monkeypatch):
             np.testing.assert_array_equal(x[k][0], y[k][0])
 
 
-# ---- alarm-budget mode and tree baselines ----
-
-
-def test_alarm_budget_is_never_overspent():
-    rng, led, spent = np.random.default_rng(0), AlarmBudget(0.05), 0.0
-    for _ in range(60):
-        before = led.left
-        led.offset(rng.normal(size=400), rng.random(400) < 0.02)
-        spent += before - led.left
-        assert led.left >= 0
-    assert spent <= 0.05 + 1e-12
-
-
-def test_silent_specialists_keep_scores_finite():
-    X, y = make_tasks(T=1, n=300)[0]  # too few flows to certify any alarm at a budget of 0.1%
-    for rule in ("spend", "sidak"):
-        m = SlicePath(D, h=16, rank=4, epochs=2, budget=0.001, rule=rule)
-        m.fit_task(X, y)
-        s = m.score(X)
-        assert np.isfinite(s).all() and not (s > 0).any()
-        assert evaluate(s, y)["pr"] > 0
-
-
-def test_alarm_budget_holds_on_average_over_many_tasks():
-    rng, T, n, m = np.random.default_rng(1), 30, 400, 4000
-    rates = []
-    for _ in range(60):
-        mix = rng.normal(size=(T, 4))
-        draw = lambda k: 0.6 * rng.normal(size=(k, 4)) @ mix.T + rng.normal(size=(k, T))
-        led, cs, test, alarm = AlarmBudget(0.05), [], draw(m), np.zeros(m, bool)
-        for t in range(T):
-            C = draw(n)
-            flagged = (C[:, :t] > np.array(cs)).any(1) if t else np.zeros(n, bool)
-            cs.append(led.offset(C[:, t], flagged))
-            alarm |= test[:, t] > cs[-1]
-        rates.append(alarm.mean())
-    assert np.mean(rates) <= 0.05 + 2 * np.std(rates, ddof=1) / np.sqrt(len(rates))
+# ---- calibration on withheld groups, and tree baselines ----
 
 
 def test_withheld_groups_do_not_leak_into_training():
@@ -273,38 +240,6 @@ def test_withheld_groups_do_not_leak_into_training():
     assert len(rows(C)) == len(C)  # one representative per group
     assert not rows(C) & rows(Xt[yt == 0])
     assert (yt == 1).sum() == 50  # attacks are never withheld
-
-
-def test_budget_mode_never_loses_a_detection_and_stores_at_most_200_benign_flows(tasks):
-    m = SlicePath(D, h=16, rank=4, epochs=3, budget=0.05)
-    X, prev, first = np.vstack([t[0] for t in tasks]), None, []
-    for Xt, yt in tasks:
-        m.fit_task(Xt, yt)
-        now = m.score(X) > 0
-        assert prev is None or not np.any(prev & ~now)
-        assert m.offsets[: len(first)] == first  # earlier thresholds never move
-        prev, first = now, list(m.offsets)
-        assert len(m.buf) <= 200 and not m.buf.data()[1].any()
-    assert m.ledger.left >= 0
-
-
-def test_sidak_thresholds_tighten_and_can_lose_detections(tasks):
-    m = SlicePath(D, h=16, rank=4, epochs=3, budget=0.05, rule="sidak")
-    X, first, lost, prev = np.vstack([t[0] for t in tasks]), [], 0, None
-    for t in tasks:
-        m.fit_task(*t)
-        now = m.score(X) > 0
-        lost += 0 if prev is None else int((prev & ~now).sum())
-        first.append(m.offsets[0])
-        prev = now
-    assert first == sorted(first) and first[-1] > first[0]
-    assert lost > 0  # this is what the spending rule avoids
-
-
-def test_sidak_rate_matches_the_target_for_independent_specialists():
-    rng = np.random.default_rng(3)
-    c = learners.sidak_offsets([np.sort(rng.normal(size=20000)) for _ in range(12)], 0.05)
-    assert abs((rng.normal(size=(50000, 12)) > np.array(c)).any(1).mean() - 0.05) < 0.006
 
 
 def test_group_calibrated_baseline_only_raises_its_threshold(tasks):
@@ -336,3 +271,142 @@ def test_iot_families_match_the_published_attack_list():
     names = [a for f in nids_data.IOT_FAMILIES.values() for a in f]
     assert len(names) == len(set(names)) == 33 and len(nids_data.IOT_FAMILIES) == 7
     assert {*names, *nids_data.IOT_BENIGN} == set(download_data.IOT_SHA)
+
+
+# ---- tally forests ----
+
+
+def benign_mass(m):
+    return [t.copy() for _, _, b in m.family for t in b]
+
+
+def test_tallies_count_every_later_benign_flow_exactly_once_and_in_any_order(tasks):
+    a, b = TallyForest(4, seed=1), TallyForest(4, seed=1)
+    for m, order in ((a, (1, 2)), (b, (2, 1))):
+        m.fit_task(*tasks[0])
+        first = [(f, [t.copy() for t in tb]) for f, _, tb in m.family]
+        for i in order:
+            m.fit_task(*tasks[i])
+        later = np.concatenate([tasks[i][0][tasks[i][1] == 0] for i in (1, 2)])
+        for (f, before), (_, _, after) in zip(first, m.family):
+            for p, q, r in zip(before, f.count(later), after):
+                assert np.array_equal(p + q, r)
+    assert all(np.array_equal(p, q) for p, q in zip(a.family[0][2], b.family[0][2]))
+
+
+def test_a_new_attack_family_never_lowers_a_score_only_benign_flows_do(tasks):
+    X = np.vstack([t[0] for t in tasks])
+    m = TallyForest(4, later=False)
+    m.fit_task(*tasks[0])
+    for t in tasks[1:]:
+        z = m.raw(X)
+        m.fit_task(*t)
+        assert (m.raw(X) >= z - 1e-9).all()
+    z = m.raw(X)
+    m._tally(tasks[0][0][tasks[0][1] == 0])
+    assert (m.raw(X) <= z + 1e-9).all() and (m.raw(X) < z).any()
+
+
+def test_a_score_falls_only_if_later_benign_flows_share_a_leaf(tasks):
+    X = np.vstack([t[0] for t in tasks])
+    m = TallyForest(4)
+    m.fit_task(*tasks[0])
+    z, f = m.raw(X), m.family[0][0]
+    B = tasks[1][0][tasks[1][1] == 0][:40]
+    m._tally(B)
+    shared = np.any([np.isin(i, j) for i, j in zip(f.leaves(X), f.leaves(B))], axis=0)
+    assert np.array_equal(m.raw(X)[~shared], z[~shared]) and (m.raw(X)[shared] < z[shared]).all()
+
+
+def test_the_odds_of_the_families_add_up(tasks):
+    m = TallyForest(4)
+    for t in tasks:
+        m.fit_task(*t)
+    X = tasks[2][0]
+    assert np.allclose(np.exp(m.raw(X)), np.exp(m.family_scores(X)).sum(1))
+    # on one shared partition the sum is the odds of all attacks pooled
+    f, B = m.family[0][0], np.vstack([X[y == 0] for X, y in tasks])
+    a = [f.count(X[y == 1])[0] for X, y in tasks]
+    pooled = f.count(np.vstack([X[y == 1] for X, y in tasks]))[0]
+    assert np.allclose(sum(q / (f.count(B)[0] + 1) for q in a), pooled / (f.count(B)[0] + 1))
+
+
+def test_alarm_budget_holds_on_average_after_every_task_and_counting_keeps_it():
+    rng = np.random.default_rng(0)
+    rate, raised = {0.05: [], 0.2: []}, 0
+    for run in range(25):
+        m = TallyForest(3, seed=run, shape=(2, 0.5), values=600)
+        for t in range(3):
+            y = (rng.random(400) < 0.3).astype(int)
+            X = rng.normal(size=(400, 4)).astype(np.float32)
+            X[y == 1, t] += 1.0  # strong overlap: without a budget there are many false alarms
+            m.fit_task(X, y)
+            Z = rng.normal(size=(2000, 4)).astype(np.float32)
+            for e in rate:
+                m.calib = ("set", e)
+                rate[e].append((m.score(Z) > 0).mean())
+            m.calib = None
+            raised += (m.score(Z) > 0).mean() / 75
+    for e, r in rate.items():
+        assert np.mean(r) <= e + 2 * np.std(r) / np.sqrt(len(r)) and np.mean(r) > e / 4
+    assert raised > 0.05
+
+
+def test_a_budget_too_small_to_certify_silences_the_model_with_finite_scores(tasks):
+    for cls in (TallyForest, IncrementalForest):
+        m = cls(4, calib=("limit", 1e-4))
+        m.fit_task(*tasks[0])
+        assert np.isfinite(m.score(tasks[0][0])).all() and (m.score(tasks[0][0]) <= 0).all()
+
+
+@pytest.mark.parametrize("T", [2, 4, 7, 12])
+def test_forests_respect_the_storage_limits(T):
+    for method in ("tally", "irf"):
+        for cfg in ({**c, "calib": None} for c in configs(method)[::10]):
+            m = build(method, D, 0, cfg, n_tasks=T)
+            for t in make_tasks(T=min(T, 9), n=3000, seed=3):
+                X, y = t
+                m.fit_task(X, np.where(np.random.default_rng(0).random(len(y)) < 0.2, 1 - y, y))  # noisy labels need many leaves
+            assert m.param_count() <= MAX_PARAMS
+            assert len(m.buf) <= 200
+
+
+def test_trust_follows_the_drift_of_the_benign_traffic():
+    rng = np.random.default_rng(0)
+    p, q = rng.dirichlet(np.ones(40)), rng.dirichlet(np.ones(40))
+    now = [rng.multinomial(20000, p).astype(float)]
+    assert trust(now, [rng.multinomial(200, p).astype(float)]) >= 1000
+    assert trust(now, [rng.multinomial(200, q).astype(float)]) <= 100
+
+
+def test_without_stored_flows_the_model_stores_none(tasks):
+    m = TallyForest(4, memory=0)
+    for t in tasks:
+        m.fit_task(*t)
+    assert len(m.buf) == 0
+    # every forest stands for all benign flows seen so far, whether it could count them or not
+    n = sum((y == 0).sum() for _, y in tasks)
+    assert np.allclose([t.sum() for t in benign_mass(m)], n, rtol=0.02)
+
+
+def test_benign_mass_of_every_forest_equals_the_traffic_seen(tasks):
+    m = TallyForest(4)
+    for i, t in enumerate(tasks):
+        m.fit_task(*t)
+        n = sum((y == 0).sum() for _, y in tasks[: i + 1])
+        assert np.allclose([b.sum() for b in benign_mass(m)], n)
+        assert m.seen == n and len(m.buf) == 200
+
+
+@pytest.mark.parametrize("method", ["tally", "irf"])
+def test_threshold_rule_does_not_change_the_fit(tasks, method):
+    a, b = (build(method, D, 5, {"shape": (3, 0.5), "pos_cap": 5.0, "calib": c}) for c in (None, ("set", 0.03)))
+    for t in tasks:
+        a.fit_task(*t), b.fit_task(*t)
+    assert np.array_equal(a.raw(tasks[0][0]), b.raw(tasks[0][0])) and a.param_count() == b.param_count()
+
+
+def test_tally_ablations_change_one_part_each():
+    cfg = configs("tally")[0]
+    for name, v in benchmark.tally_ablations(cfg).items():
+        assert sum(v.get(k) != cfg.get(k) for k in {*v, *cfg}) == 1, name

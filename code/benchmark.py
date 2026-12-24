@@ -5,8 +5,8 @@
     python code/benchmark.py ablate --data nsl unsw cic    # writes results/ablate_<data>.json
     python code/benchmark.py budget --data nsl unsw cic    # writes results/budget_<data>.json
 
-`tune` sees training files only. Every network may use up to 8,000 parameters; the boosted trees
-(TREES) have no such limit. `--methods` restricts `final` to some methods and keeps the other rows.
+`tune` sees training files only. Every network and every forest may store up to 8,000 numbers; the
+boosted trees (TREES) have no such limit. `--methods` restricts `final` to some methods and keeps the other rows.
 """
 
 import os
@@ -28,11 +28,12 @@ from sklearn.metrics import average_precision_score, roc_curve
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from learners import AFBNSLA, BoostedTrees, GroupCalibrated, PublishedAFBNSLA, SingleHead, SlicePath
 from nids_data import load_stream, load_tuning_stream
+from tally import IncrementalForest, TallyForest
 
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 DATASETS = ["nsl", "unsw", "cic", "ton", "cic18", "iot"]
 MAX_PARAMS = 8000
-BUDGETS = (0.01, 0.05, 0.10)  # total false-alarm budgets of the optional alarm-budget mode
+BUDGETS = (0.01, 0.05, 0.10)  # false-alarm budgets of the optional alarm-budget mode
 SEEDS = range(20, 30)  # reporting seeds
 TUNING_SEEDS = range(1000, 1008)
 CALIB = [None, ("set", 0.01), ("set", 0.03), ("limit", 0.01), ("limit", 0.03)]
@@ -57,18 +58,28 @@ AFB_GRID = [dict(core=None, limit=e, pos_cap=c) for e in (None, 0.01, 0.03, 0.05
     dict(core=k, limit=0.03, pos_cap=c, fusion=f, calib=q)
     for k in CORES for f in ("mean", "min") for c in (1.0, 5.0) for q in (None, ("set", 0.03))
 ]
-METHODS = [*GRIDS, "afb"]
+# Forests whose leaves count: ours, and the closest earlier idea. ``shape``: trees per task, share of features per split.
+FORESTS = {"tally": TallyForest, "irf": IncrementalForest}
+FOREST_GRID = dict(shape=[(3, 0.25), (3, 0.5), (6, 0.25), (6, 0.5)], **SHARED)
+METHODS = [*GRIDS, "afb", "irf", "tally"]
 # Boosted trees: refitted with 200 stored flows, fitted on all data, or one frozen ensemble per task.
 TREES = {"hgb": "replay", "hgb_joint": "joint", "hgb_spec": "spec"}
 TREE_GRID = dict(tree=[(0.1, 15), (0.1, 31), (0.05, 31), (0.2, 31)], **SHARED)
 JOINT = ("joint", "hgb_joint")
+REFIT_FREE = (*TREES, *FORESTS)  # the threshold rule can be changed after fitting
 
 
 def configs(method):
     if method == "afb":
         return AFB_GRID
-    grid = TREE_GRID if method in TREES else GRIDS[method]
+    grid = TREE_GRID if method in TREES else FOREST_GRID if method in FORESTS else GRIDS[method]
     return [dict(zip(grid, v)) for v in itertools.product(*grid.values())]
+
+
+def tally_ablations(cfg):
+    """Variants of the tuned tally forest, each without one part."""
+    return {"no_later": {**cfg, "later": False}, "no_memory": {**cfg, "memory": 0}, "stored_only": {**cfg, "kappa": 0.0},
+            "max_pool": {**cfg, "pool": "max"}, "one_tree": {**cfg, "shape": (1, cfg["shape"][1])}}
 
 
 def ablations(cfg, rows):
@@ -97,6 +108,8 @@ def build(method, d, seed, cfg, n_tasks=4):
         return GroupCalibrated(build(method, d, seed, cfg, n_tasks), eps, seed)
     if method in TREES:
         return BoostedTrees(TREES[method], seed=seed, **cfg)
+    if method in FORESTS:
+        return FORESTS[method](n_tasks, seed=seed, **cfg)
     if method == "afb_v1":
         return PublishedAFBNSLA(d, seed=seed)
     if method == "afb":
@@ -106,8 +119,7 @@ def build(method, d, seed, cfg, n_tasks=4):
     return SingleHead(d, (MAX_PARAMS - 1) // (d + 2), method, seed=seed, **cfg)
 
 
-def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_space=True, drop=None, h=32, n_tasks=4, budget=None,
-              rule="spend"):
+def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_space=True, drop=None, h=32, n_tasks=4):
     """Splits the budget evenly between the paths. ``drop`` builds the ablation controls:
     'slices' keeps only the half-size core, 'twin' replaces the slices by a second core."""
     size, n = MAX_PARAMS // (2 if core else 1), n_tasks - 1
@@ -117,7 +129,7 @@ def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_spa
 
     rank = (size - (h * (d + 2) + 1) - n * (h + 1)) // (n * (d + h + 1))
     stable = SlicePath(d, h=h, rank=rank, n_slices=n, seed=seed + 500, limit=limit, pos_cap=pos_cap,
-                       null_space=null_space, budget=budget, rule=rule)
+                       null_space=null_space)
     if drop:
         stable = make_core(seed + 500) if drop == "twin" else None
     return AFBNSLA(stable, make_core(seed) if core else None, fusion, calib)
@@ -152,11 +164,15 @@ def benign_alarms(model, tasks, split):
     return float(a.mean()), float((np.bincount(k, a) / np.bincount(k)).mean())
 
 
+def without_calib(cfg):
+    return json.dumps({k: v for k, v in cfg.items() if k != "calib"}, sort_keys=True)
+
+
 @functools.lru_cache(maxsize=2)
-def fitted_trees(data, method, tree, pos_cap, seed):
+def fitted(data, method, cfg, seed):
     """Fitted once for all threshold rules, which do not affect the fit. Tuning streams only."""
     tasks, d = stream(data, seed, "tune")
-    model = build(method, d, seed, dict(tree=tree, pos_cap=pos_cap))
+    model = build(method, d, seed, json.loads(cfg), len(tasks))
     if method in JOINT:
         tasks = [{"train": tuple(np.concatenate([t["train"][i] for t in tasks]) for i in (0, 1))}]
     for t in tasks:
@@ -168,9 +184,9 @@ def run(job):
     data, method, cfg, seed, kind = job
     tasks, d = stream(data, seed, kind)
     split = "val" if kind == "tune" else "test"
-    T, shared = len(tasks), method in TREES and kind == "tune"
+    T, shared = len(tasks), method in REFIT_FREE and kind == "tune"
     if shared:
-        model = fitted_trees(data, method, tuple(cfg["tree"]), cfg["pos_cap"], seed)
+        model = fitted(data, method, without_calib(cfg), seed)
         model.calib = cfg["calib"]
     else:
         model = build(method, d, seed, cfg, T)
@@ -210,14 +226,14 @@ def run_batch(jobs):
 
 
 def run_all(jobs, workers):
-    """Batches keep the jobs of one stream together, and tree jobs that can share a fit."""
+    """Batches keep the jobs of one stream together, and jobs of trees that can share a fit."""
     jobs, batches = sorted(jobs, key=lambda j: (j[0], j[3], j[4])), []
-    nets = [j for j in jobs if j[1] not in TREES]
+    nets = [j for j in jobs if j[1] not in REFIT_FREE]
     size = max(1, len(nets) // (workers * 6))
     shared = {}
     for j in jobs:
-        if j[1] in TREES:
-            shared.setdefault((j[0], j[1], j[3], j[4], key("", [j[2]["tree"], j[2]["pos_cap"]])), []).append(j)
+        if j[1] in REFIT_FREE:
+            shared.setdefault((j[0], j[1], j[3], j[4], without_calib(j[2])), []).append(j)
     batches = list(shared.values()) + [nets[i : i + size] for i in range(0, len(nets), size)]
     with ProcessPoolExecutor(workers) as ex:
         return [r for b in ex.map(run_batch, batches) for r in b]
@@ -285,14 +301,11 @@ def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
     return best, rows
 
 
-def budget_plan(best, rows):
-    """The slice path in alarm-budget mode, against the threshold rule of IncrementDET on the same
-    slices and against replay baselines given the same calibration."""
-    plain = best_config(rows, [c for c in AFB_GRID if not c["core"]])
-    plan = {"afb": best["afb"], "derpp": best["derpp"], "ewc": best["ewc"]}
+def budget_plan(best):
+    """The tally forest with an alarm budget, against replay baselines given the same calibration."""
+    plan = {m: best[m] for m in ("tally", "derpp", "ewc")}
     for e in BUDGETS:
-        plan[f"afb:budget{e:g}"] = {**plain, "limit": None, "budget": e}
-        plan[f"afb:sidak{e:g}"] = {**plan[f"afb:budget{e:g}"], "rule": "sidak"}
+        plan[f"tally:budget{e:g}"] = {**best["tally"], "calib": ("limit", e)}
         plan[f"derpp:budget{e:g}"] = {**best["derpp"], "calib": None, "group_eps": e}
         plan[f"ewc:budget{e:g}"] = {**best["ewc"], "calib": None, "group_eps": e}
     return plan
@@ -324,9 +337,13 @@ def main():
         if a.methods:
             plan = {m: plan[m] for m in a.methods}
         if a.stage == "ablate":
-            plan = {"afb": best["afb"], **{f"afb:{k}": v for k, v in ablations(best["afb"], json.loads((RESULTS / f"tuning_log_{data}.json").read_text())).items()}}
+            old = ablations(best["afb"], json.loads((RESULTS / f"tuning_log_{data}.json").read_text()))
+            plan = {m: best[m] for m in ("tally", "afb")}
+            plan |= {f"tally:{k}": v for k, v in tally_ablations(best["tally"]).items()} | {f"afb:{k}": v for k, v in old.items()}
+            if a.methods:
+                plan = {m: c for m, c in plan.items() if m.split(":")[0] in a.methods}
         if a.stage == "budget":
-            plan = budget_plan(best, json.loads((RESULTS / f"tuning_log_{data}.json").read_text()))
+            plan = budget_plan(best)
         kind = "dedup" if a.dedup else "test"
         rows = run_all([(data, m.split(":")[0], c, s, kind) for m, c in plan.items() for s in SEEDS], a.workers)
         names = {key(m.split(":")[0], c): m for m, c in reversed(plan.items())}

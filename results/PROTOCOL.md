@@ -93,3 +93,31 @@ The main model, its grid and its selection rule are those of round 3, unchanged.
   also stored. Neither affects the main model or the baselines. learners.py 28db9802b2bbc0d7, benchmark.py fadb4ec7b563e7f9.
 - **Expectation from validation, noted before the test:** on CICIoT2023 AFB-NSLA is ahead of all eight baselines on withheld attack types, but
   about 6 points of macro-F1 behind ER, DER++ and Replay+EWC on ordinary validation rows. We expect it to lose there and will report it.
+
+## Round 5 (plan fixed 2026-12-24 18:25, before any model was tested on CICIoT2023)
+**Purpose.** A new architecture, the tally forest (`code/tally.py`). The test of round 4 was never run: its queue was stopped, and
+no model has been tested on CICIoT2023. This round replaces it and keeps its dataset, references, seeds, metrics and tests.
+
+- **Why:** on validation the neural AFB-NSLA lost to boosted trees and replay baselines on CICIoT2023, and its alarm budget cost up to 17 points.
+- **How it was designed:** on validation rows of all six datasets (tuning seeds 1000-1005), about 60 variants in 13 comparisons. Tried and dropped:
+  boosted residual trees, stacking, learned gates between specialists, a neural residual, coreset memory, counting patterns instead of
+  flows (F1 fell by 27 points on CICIoT2023), random split points, a range guard, and a specialist for unknown attacks.
+- **Model:** one forest per attack family, 8,000 / T stored numbers each; leaves keep the mass of the family and of benign traffic; later benign
+  flows are counted in all older forests; benign traffic from before a forest was grown is estimated from the current traffic and 200 stored
+  benign flows, weighted by a drift estimate; the odds of the families add up. No attack flow is stored.
+- **Grid:** 40 configurations, like every other method: trees per family (3, 6), share of features per split (0.25, 0.5), and the same five threshold
+  rules and two class weights as the baselines. Highest mean selection score over the eight tuning seeds, no special rule.
+- **Primary comparison:** the tally forest against ten methods with the same limits (8,000 stored numbers and 200 flows): the eight baselines of
+  round 3, the neural AFB-NSLA with its round-3/4 settings, and an incremental forest that updates its leaf counts (the closest earlier idea; compare
+  hi-RF, CIRF, XForest-Zero), tuned with the same grid. Accuracy and macro-F1, seeds 20-29, paired t-tests, Holm correction over the ten comparisons.
+- **References, reported separately:** joint training, three kinds of boosted trees, SSF.
+- **Ablation:** no counting of later traffic; no stored flows; stored flows only; maximum instead of sum; one tree per family.
+- **Alarm budget:** threshold rule ("limit", 1, 5 or 10 %) on withheld benign groups, against DER++ and Replay+EWC calibrated in the same way.
+- **What is and is not untouched:** CICIoT2023 test rows have never been used. The test sets of the other five datasets were used in rounds 1 to 3 for
+  older models, so results there are weaker evidence, although nothing about the tally forest was chosen from them.
+- **Expectations from validation, noted before the test:** higher macro-F1 than all neural baselines on every dataset except TON_IoT, where one burst of
+  near-identical benign flows decides the result; on CICIoT2023 accuracy about level with DER++ and macro-F1 ahead by 2 to 4 points; the
+  incremental forest within about a point after tuning on several datasets; **worse** detection of withheld attack types than networks on the two CIC-IDS datasets.
+  The official NSL-KDD test set contains many new attack types, so its result cannot be predicted from validation.
+- **Frozen files (SHA-256):** tally.py 2bf01df90c60d565, benchmark.py b3c9188bbd5a29d5, learners.py 1a3ab6845b5448f1, nids_data.py 23e6adb1784b7638,
+  compare_ssf.py 3961dd4c9b66f523. 24 stored round-3 runs were repeated with these files and were identical. Everything is reported whatever it shows.

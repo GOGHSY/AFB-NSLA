@@ -63,5 +63,29 @@
   "core": null,
   "limit": null,
   "pos_cap": 5.0
+ },
+ "hgb": {
+  "tree": [
+   0.2,
+   31
+  ],
+  "calib": null,
+  "pos_cap": 1.0
+ },
+ "hgb_joint": {
+  "tree": [
+   0.1,
+   15
+  ],
+  "calib": null,
+  "pos_cap": 5.0
+ },
+ "hgb_spec": {
+  "tree": [
+   0.1,
+   31
+  ],
+  "calib": null,
+  "pos_cap": 5.0
  }
 }
