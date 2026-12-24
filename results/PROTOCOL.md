@@ -205,3 +205,5 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   1.7, 2.0 and 1.8 points on average. On CICIoT2023 it stays at 7.2 to 8.9 points.
 - **Changed after the test:** `report.py` compares the recall of methods per flow throughout and shows the absolute error. `compare_ssf.py` got a fix for a crash in the authors' code (exactly
   one flow left for a pseudo-label) before any SSF test result existed; it only affects calls that crashed before. New hash: 5223ce35ddb2fdd0.
+- **SSF trains less than published.** The plan of round 4 says "200 epochs at a ten times lower rate". In full: the authors use 200 epochs at first and then 180 (UNSW-NB15) or 20
+  (NSL-KDD) per interval at a rate of 0.001. We use 40 and 8 epochs at 0.003, 0.01 or 0.03, chosen on tuning streams.

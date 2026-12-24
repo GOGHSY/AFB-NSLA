@@ -230,7 +230,7 @@ def budget(Q):
             c = [num(v[k].mean()) for k in ("acc", "f1", "tpr")] + [f"{num(v[k].mean())} ({num(v[k].max())})" for k in ("rf", "flow_fpr", "group_fpr")]
             md.append(f"| {DATA[d]} | {name} | " + " | ".join(c) + " |")
             if not m.endswith(("0.01", "0.1")):  # the paper shows 5%; the summary has all
-                tex.append(name.replace("%", r"\%") + " & " + " & ".join(c) + r" \\")
+                tex.append(name.replace("%", r"\%") + " & " + " & ".join(c).replace("-", "$-$") + r" \\")
     return "\n".join(tex), "\n".join(md)
 
 
@@ -449,7 +449,7 @@ def side_macros():
     """Timings (code/latency.py) and the small checks (code/extra.py), if they were run."""
     vals, read = {}, lambda name: json.loads((RES / name).read_text()) if (RES / name).exists() else {}
     T, N, M, H = read("timing.json"), read("extra_types.json"), read("extra_memory.json"), read("extra_hidden.json")
-    for m in {k.split(".")[1] for k in T}:
+    for m in dict.fromkeys(k.split(".")[1] for k in T):
         v = [x for k, x in T.items() if k.split(".")[1] == m]
         for k, name in (("train", "train_s"), ("score", "score_us")):
             x = [q[name] for q in v]

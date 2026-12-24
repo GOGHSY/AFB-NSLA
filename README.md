@@ -15,7 +15,8 @@ The **tally forest** learns with at most 8,000 stored numbers and 200 stored ben
 - **Self-audit.** At any time the model reports how much it still detects of the attacks that each family was learned
   from, with a 95 % lower bound.
 - **Certificate.** Right after learning a family, it states how much of it will survive any later training with up to
-  *n* contradicting flows, for example old attacks that are labelled as benign by mistake.
+  *n* contradicting flows, for example old attacks that are labelled as benign by mistake. This assumes that the alarm
+  threshold does not rise.
 
 ```python
 from tally import TallyForest           # code/tally.py
@@ -95,7 +96,7 @@ The last row is measured per attack pattern, like ours (near-identical flows cou
   significantly better in 35 (accuracy) and 39 (macro-F1), and significantly worse in 4 and 5. All losses are on NSL-KDD.
 - **CICIoT2023** is the only test set that was never used before the final test. There the tally forest has the highest
   accuracy, but its lead over ER, DER++, GPM+Replay and the incremental forest is not significant.
-- **Self-audit:** on five datasets the tally forest overstates its recall by at most 0.4 points, and its 95 % lower bound
+- **Self-audit:** on five datasets the tally forest overstates its recall by 0.1 to 0.4 points on average, and its 95 % lower bound
   holds in at least 99.5 % of the cases.
 - **NSL-KDD:** the audit fails there. It reports 98.5 % where the truth is 61.8 %. The test set contains new attack types and a
   different mix of old ones, and an audit of past attacks cannot see that.
