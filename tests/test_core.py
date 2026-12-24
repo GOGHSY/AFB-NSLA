@@ -9,6 +9,8 @@ from sklearn.metrics import average_precision_score, f1_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "code"))
 import benchmark
+import download_data
+import learners
 import nids_data
 from benchmark import AFB_GRID, MAX_PARAMS, METHODS, ablations, build, configs, evaluate
 from fb_nsla_real import binary_pr_auc
@@ -276,6 +278,25 @@ def test_budget_mode_never_loses_a_detection_and_stores_at_most_200_benign_flows
     assert m.ledger.left >= 0
 
 
+def test_sidak_thresholds_tighten_and_can_lose_detections(tasks):
+    m = SlicePath(D, h=16, rank=4, epochs=3, budget=0.05, rule="sidak")
+    X, first, lost, prev = np.vstack([t[0] for t in tasks]), [], 0, None
+    for t in tasks:
+        m.fit_task(*t)
+        now = m.score(X) > 0
+        lost += 0 if prev is None else int((prev & ~now).sum())
+        first.append(m.offsets[0])
+        prev = now
+    assert first == sorted(first) and first[-1] > first[0]
+    assert lost > 0  # this is what the spending rule avoids
+
+
+def test_sidak_rate_matches_the_target_for_independent_specialists():
+    rng = np.random.default_rng(3)
+    c = learners.sidak_offsets([np.sort(rng.normal(size=20000)) for _ in range(12)], 0.05)
+    assert abs((rng.normal(size=(50000, 12)) > np.array(c)).any(1).mean() - 0.05) < 0.006
+
+
 def test_group_calibrated_baseline_only_raises_its_threshold(tasks):
     m = GroupCalibrated(SingleHead(D, 16, "er", epochs=3), 0.05)
     for t in tasks:
@@ -304,3 +325,4 @@ def test_recall_at_fixed_false_positive_rate():
 def test_iot_families_match_the_published_attack_list():
     names = [a for f in nids_data.IOT_FAMILIES.values() for a in f]
     assert len(names) == len(set(names)) == 33 and len(nids_data.IOT_FAMILIES) == 7
+    assert {*names, *nids_data.IOT_BENIGN} == set(download_data.IOT_SHA)

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from download_data import iot_file
 from fb_nsla_real import DOS_ATTACKS, PROBE_ATTACKS, R2L_ATTACKS, U2R_ATTACKS, resolve_data_file
 
 CIC_FILES = [
@@ -171,13 +172,6 @@ def _raw_ton():
             np.where(f < 0, g, df["type"].astype(str) + "/" + g).astype("U40"))
 
 
-def _iot_file(name):
-    """First capture file of an attack type (their names are irregular), or a benign capture."""
-    if name in IOT_BENIGN:
-        return f"ciciot2023/Benign_Final__{name}.parquet"
-    return f"ciciot2023/{name}__{name}{ {'DDoS-HTTP_Flood': '-', 'DDoS-ICMP_Flood': '1'}.get(name, '')}.parquet"
-
-
 def _stack8(col):
     """Eight-bin payload histograms. They are missing only for lone TCP packets without payload: all zeros."""
     return np.stack([np.zeros(8) if v is None else np.asarray(v, float) for v in col])
@@ -189,7 +183,7 @@ def _iot_read(name, pool=None, seed=0):
 
     hist = ["sphistsize", "sphistipt", "dphistsize", "dphistipt"]
     num = ["packets", "packets_rev", "bytes", "bytes_rev", "duration"]
-    pf, rng = pq.ParquetFile(resolve_data_file(_iot_file(name))), np.random.default_rng(seed)
+    pf, rng = pq.ParquetFile(resolve_data_file(f"ciciot2023/{iot_file(name)}")), np.random.default_rng(seed)
     n = pf.metadata.num_row_groups
     groups = np.unique(np.linspace(0, n - 1, min(n, 10)).astype(int))  # evenly spaced over the capture
     parts = []

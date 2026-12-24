@@ -116,6 +116,14 @@ class AlarmBudget:
         return max(0.0, float(np.sort(v)[n - k]))
 
 
+def sidak_offsets(cal, eps):
+    """Thresholds of IncrementDET (Du et al., 2026): every one of the T specialists gets the
+    false-alarm rate 1 - (1 - eps)^(1/T), so all thresholds rise whenever a specialist is added."""
+    a = 1.0 - (1.0 - eps) ** (1.0 / len(cal))
+    k = [int(np.floor(a * (len(z) + 1))) for z in cal]  # cal holds sorted calibration logits
+    return [float(z[len(z) - i]) if i else np.inf for z, i in zip(cal, k)]
+
+
 class Buffer:
     """Class-stratified replay memory, at most ``cap`` rows split evenly over seen tasks."""
 
@@ -243,10 +251,12 @@ class SlicePath:
     false-positive rate is at most the sum of the slices' rates.
     """
 
-    def __init__(self, d, h=32, rank=8, n_slices=3, seed=0, limit=0.03, pos_cap=1.0, epochs=20, lr=5e-3, null_space=True, budget=None):
+    def __init__(self, d, h=32, rank=8, n_slices=3, seed=0, limit=0.03, pos_cap=1.0, epochs=20, lr=5e-3, null_space=True, budget=None, rule="spend"):
         self.rng = np.random.default_rng([seed, 23])
         # Optional alarm-budget mode. It replaces the per-slice limit and stores up to 200 benign flows.
+        # rule="sidak" is a comparison: thresholds of all specialists are tightened again at every task.
         self.eps, self.ledger = budget, None if budget is None else AlarmBudget(budget)
+        self.rule, self.cal = rule, []
         limit = limit if budget is None else None
         self.d, self.h, self.rank, self.r_max = d, h, rank, rank * n_slices
         self.calib = None if limit is None else ("limit", limit)
@@ -277,6 +287,11 @@ class SlicePath:
         if self.eps is None:
             return self._fit(X, y)
         X, y, C = withhold_groups(self.rng, X, y)
+        if self.rule == "sidak":
+            self._fit(X, y)
+            self.cal.append(np.sort(self.slice_logits(C)[:, -1]))
+            self.offsets = sidak_offsets(self.cal, self.eps)
+            return
         flagged = self.score(C) > 0 if self.offsets else np.zeros(len(C), bool)
         old = self.buf.data()[0] if self.buf is not None else None
         old_flagged = self.score(old) > 0 if old is not None else None

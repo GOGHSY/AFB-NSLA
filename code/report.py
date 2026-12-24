@@ -19,7 +19,8 @@ from nids_data import TASK_NAMES
 
 ROOT = Path(__file__).resolve().parent.parent
 RES, TAB = ROOT / "results", ROOT / "paper" / "tables"
-DATA = {"nsl": "NSL-KDD", "unsw": "UNSW-NB15", "cic": "CIC-IDS2017", "ton": "TON_IoT", "cic18": "CSE-CIC-IDS2018"}
+DATA = {"nsl": "NSL-KDD", "unsw": "UNSW-NB15", "cic": "CIC-IDS2017", "ton": "TON_IoT", "cic18": "CSE-CIC-IDS2018",
+        "iot": "CICIoT2023"}
 TEX = {d: n.replace("_", r"\_") for d, n in DATA.items()}
 OURS = "afb"
 BASELINES = ["frozen", "ft", "lwf", "ewc", "gpm", "gpmr", "er", "derpp"]
@@ -27,6 +28,7 @@ NAMES = {
     "frozen": "Frozen Task-0", "ft": "Naive fine-tuning", "lwf": "LwF", "ewc": "Replay+EWC", "gpm": "GPM",
     "gpmr": "GPM+Replay", "er": "ER", "derpp": "DER++", "afb_v1": "AFB-NSLA (first version)", OURS: "AFB-NSLA (ours)", "joint": "Joint training (reference)",
 }
+TREES = {"hgb": "Boosted trees, refitted + 200 flows", "hgb_spec": "Boosted trees, one per task + max", "hgb_joint": "Boosted trees, all data (reference)"}
 METRICS = [("acc", "Acc.", 1), ("f1", "Macro-F1", 1), ("tpr", "Recall", 1), ("fpr", "FPR", -1),
            ("pr", "PR-AUC", 1), ("cf", "CF", -1), ("rf", "Recall forg.", -1)]
 ABL = {OURS: "Full method", f"{OURS}:no_nullspace": "$-$ null-space projection", f"{OURS}:no_limit": "$-$ FPR limit per slice",
@@ -131,9 +133,11 @@ def significance(R):
     return "\n".join(tex), "\n".join(md)
 
 
-def per_task(R):
+def per_task(R, iot=False):
     tex = []
     for d, rows in R.items():
+        if (d == "iot") != iot:  # seven tasks, so it has its own table
+            continue
         tex.append(rf"\midrule \textbf{{{TEX[d]}}} & " + " & ".join(TASK_NAMES[d]) + r" & FPR \\ \midrule")
         for m in ("frozen", "ewc", "er", "derpp", OURS, "joint"):
             v = 100 * np.mean([r["per_tpr"] for r in rows[m]], 0)
@@ -165,6 +169,71 @@ def ablation(A):
     return "\n".join(tex), "\n".join(md)
 
 
+def mark(diff, p, s=1):
+    """Superscript for a method whose difference from ours (ours - other) is significant."""
+    return "" if p >= 0.05 else ("^{-}" if s * diff > 0 else "^{+}")
+
+
+def references(R, S):
+    """Boosted trees and SSF against ours: accuracy and macro-F1, with sizes. Holm within each family."""
+    names = {OURS: NAMES[OURS], **TREES, "ssf0.01": "SSF, 1% of later flows labelled", "ssf0.1": "SSF, 10% of later flows labelled"}
+    rows = {d: {**{m: v for m, v in R[d].items() if m in names}, **S.get(d, {})} for d in R}
+    tex, md = [], ["| Method | " + " | ".join(f"{DATA[d]} Acc. | F1 | Values" for d in rows) + " |", "|:--|" + "--:|" * (3 * len(rows))]
+    for m, name in names.items():
+        t, k = [], []
+        for d in rows:
+            if m not in rows[d]:
+                t += ["--", "--"]
+                k += ["--", "--", "--"]
+                continue
+            fam = [q for q in rows[d] if q in TREES] if m in TREES else [q for q in rows[d] if q.startswith("ssf")]
+            for metric in ("acc", "f1"):
+                x = num(col(rows[d][m], metric).mean())
+                sup = "" if m == OURS else mark(*paired(rows[d], metric, fam)[m])
+                t.append(f"${x}{sup}$")
+                k.append(x + {"": "", "^{-}": " (−)", "^{+}": " (+)"}[sup])
+            k.append(f"{np.mean([r['params'] for r in rows[d][m]]):,.0f}")
+        rule = r"\midrule " if m in ("hgb", "ssf0.01") else ""
+        tex.append(rule + name.replace("%", r"\%") + " & " + " & ".join(t) + r" \\")
+        md.append(f"| {name} | " + " | ".join(k) + " |")
+    return "\n".join(tex), "\n".join(md)
+
+
+BUDGET = {OURS: "Main model (no budget)", "derpp": "DER++ (no budget)", "ewc": "Replay+EWC (no budget)",
+          **{f"{m}:budget{e}": f"{n}, {l}" for e, l in (("0.01", "1%"), ("0.05", "5%"), ("0.1", "10%"))
+             for m, n in ((OURS, "Budget mode"), ("derpp", "DER++ calibrated"), ("ewc", "Replay+EWC calibrated"))},
+          **{f"{OURS}:sidak{e}": f"IncrementDET thresholds on our slices, {l}" for e, l in (("0.01", "1%"), ("0.05", "5%"), ("0.1", "10%"))}}
+
+
+def budget(Q):
+    """Accuracy, recall and false alarms (mean and worst seed) of the alarm-budget mode."""
+    tex, md = [], ["| Dataset | Method | Acc. | Macro-F1 | Recall | Recall forg. (max) | Flows: FPR (max) | Groups: FPR (max) |", "|:--|:--|--:|--:|--:|--:|--:|--:|"]
+    for d, rows in Q.items():
+        tex.append(rf"\midrule \multicolumn{{7}}{{l}}{{\textbf{{{TEX[d]}}}}}\\")
+        for m, name in BUDGET.items():
+            v = {k: col(rows[m], k) for k in ("acc", "f1", "tpr", "rf", "flow_fpr", "group_fpr")}
+            c = [num(v[k].mean()) for k in ("acc", "f1", "tpr")] + [f"{num(v[k].mean())} ({num(v[k].max())})" for k in ("rf", "flow_fpr", "group_fpr")]
+            md.append(f"| {DATA[d]} | {name} | " + " | ".join(c) + " |")
+            if not m.endswith(("0.01", "0.1")):  # the paper shows 5%; the summary has all
+                tex.append(name.replace("%", r"\%") + " & " + " & ".join(c) + r" \\")
+    return "\n".join(tex), "\n".join(md)
+
+
+def low_fpr(R):
+    """Recall at a false-positive rate of 1%, with the threshold set on the test scores."""
+    tex, md = [], ["| Method | " + " | ".join(DATA[d] for d in R) + " | Average |", "|:--|" + "--:|" * (len(R) + 1)]
+    ms = [m for m in (*NAMES, *TREES) if all(m in R[d] for d in R)]
+    nets = [m for m in ms if m not in TREES and m != "joint"]
+    v = {m: [col(R[d][m], "r1").mean() for d in R] for m in ms}
+    v = {m: x + [np.mean(x)] for m, x in v.items()}
+    for m in ms:
+        b = [m in nets and v[m][i] == max(v[q][i] for q in nets) for i in range(len(R) + 1)]
+        name = {**NAMES, **TREES}[m]
+        tex.append((r"\midrule " if m in ("afb_v1", "joint", "hgb") else "") + name + " & " + " & ".join((r"\textbf{%s}" if q else "%s") % num(x) for x, q in zip(v[m], b)) + r" \\")
+        md.append(f"| {name} | " + " | ".join(("**%s**" if q else "%s") % num(x) for x, q in zip(v[m], b)) + " |")
+    return "\n".join(tex), "\n".join(md)
+
+
 def scoreboard(R):
     """Wins / ties / losses of AFB-NSLA against the eight baselines (Holm-corrected, 0.05)."""
     md = ["| Dataset | Metric | Better | Not significant | Worse | Best baseline | Ours |", "|:--|:--|--:|--:|--:|:--|--:|"]
@@ -177,7 +246,7 @@ def scoreboard(R):
     return "\n".join(md)
 
 
-def macros(R, U, A):
+def macros(R, U, A, S, Q):
     r"""\\res{key} lookups for numbers quoted in the prose; an unknown key is a LaTeX error."""
     vals = {}
     for tag, src in (("", R), ("dedup.", U)):
@@ -207,6 +276,24 @@ def macros(R, U, A):
     for d, rows in A.items():
         for v in rows or {}:
             vals[f"abl.{d}.{v.partition(':')[2] or 'full'}"] = f"{col(rows[v], 'acc').mean():.1f}"
+    for d, rows in S.items():
+        for m, v in rows.items():
+            for k in ("acc", "f1", "tpr", "fpr"):
+                vals[f"{d}.{m}.{k}"] = num(col(v, k).mean())
+    for d, rows in Q.items():
+        for m, v in rows.items():
+            for k in ("acc", "f1", "tpr", "rf", "flow_fpr", "group_fpr"):
+                vals[f"bud.{d}.{m}.{k}"], vals[f"bud.{d}.{m}.{k}.max"] = num(col(v, k).mean()), num(col(v, k).max())
+    for m in BUDGET if Q else ():
+        for k in ("acc", "f1", "tpr", "rf", "flow_fpr", "group_fpr"):
+            vals[f"bud.all.{m}.{k}"] = num(np.mean([col(Q[d][m], k).mean() for d in Q]))
+            vals[f"bud.all.{m}.{k}.max"] = num(max(col(Q[d][m], k).max() for d in Q))
+    if all("r1" in r for d in R for v in R[d].values() for r in v):
+        for m in (*NAMES, *TREES):
+            if all(m in R[d] for d in R):
+                x = [col(R[d][m], "r1").mean() for d in R]
+                vals[f"all.{m}.r1"] = num(np.mean(x))
+                vals.update({f"{d}.{m}.r1": num(y) for d, y in zip(R, x)})
     lines = [r"\newcommand{\res}[1]{\ifcsname res@#1\endcsname\csname res@#1\endcsname\else\errmessage{unknown result: #1}\fi}"]
     return "\n".join(lines + [rf"\expandafter\def\csname res@{k}\endcsname{{{v}}}" for k, v in vals.items()])
 
@@ -216,6 +303,12 @@ def main():
     R = {d: r for d in DATA if (r := load("final", d))}
     A = {d: load("ablate", d) for d in DATA}
     U = {d: r for d in DATA if (r := load("final", f"{d}_dedup"))}
+    S = {}
+    for d in R:
+        if (RES / f"ssf_{d}.json").exists():
+            for r in sorted(json.loads((RES / f"ssf_{d}.json").read_text()), key=lambda r: r["seed"]):
+                S.setdefault(d, {}).setdefault(f"ssf{r['labels']:g}", []).append(r)
+    Q = {d: r for d in DATA if (r := load("budget", d))}
     out = ["# Results summary", "", "Generated by `python code/report.py`. Percent, mean ± sample std over seeds. "
            "Bold = best among methods that are not trained jointly.", ""]
     out += ["## Scoreboard against the eight baselines", "", scoreboard(R), ""]
@@ -225,7 +318,17 @@ def main():
     (TAB / "compact_acc.tex").write_text(compact(R, ("acc", "f1"), means=True) + "\n")
     (TAB / "compact_recall.tex").write_text(compact(R, ("tpr", "fpr")) + "\n")
     (TAB / "per_task.tex").write_text(per_task(R) + "\n")
-    (TAB / "numbers.tex").write_text(macros(R, U, A) + "\n")
+    (TAB / "per_task_iot.tex").write_text(per_task(R, iot=True) + "\n")
+    (TAB / "numbers.tex").write_text(macros(R, U, A, S, Q) + "\n")
+    extra = {"references": ("Boosted trees and SSF ((−)/(+): significantly worse/better than ours)", references, (R, S))}
+    if Q:
+        extra["budget"] = ("Optional alarm-budget mode", budget, (Q,))
+    if all("r1" in r for d in R for v in R[d].values() for r in v):
+        extra["low_fpr"] = ("Recall at 1% false positives", low_fpr, (R,))
+    for name, (title, fn, args) in extra.items():
+        tex, md = fn(*args)
+        (TAB / f"{name}.tex").write_text(tex + "\n")
+        out += [f"## {title}", "", md, ""]
     if U:
         out += ["## Main table with duplicate test rows removed", "", main_table(U)[1], ""]
     (RES / "SUMMARY.md").write_text("\n".join(out))

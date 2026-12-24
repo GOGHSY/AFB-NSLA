@@ -106,7 +106,8 @@ def build(method, d, seed, cfg, n_tasks=4):
     return SingleHead(d, (MAX_PARAMS - 1) // (d + 2), method, seed=seed, **cfg)
 
 
-def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_space=True, drop=None, h=32, n_tasks=4, budget=None):
+def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_space=True, drop=None, h=32, n_tasks=4, budget=None,
+              rule="spend"):
     """Splits the budget evenly between the paths. ``drop`` builds the ablation controls:
     'slices' keeps only the half-size core, 'twin' replaces the slices by a second core."""
     size, n = MAX_PARAMS // (2 if core else 1), n_tasks - 1
@@ -116,7 +117,7 @@ def build_afb(d, seed, core, limit, pos_cap, fusion="mean", calib=None, null_spa
 
     rank = (size - (h * (d + 2) + 1) - n * (h + 1)) // (n * (d + h + 1))
     stable = SlicePath(d, h=h, rank=rank, n_slices=n, seed=seed + 500, limit=limit, pos_cap=pos_cap,
-                       null_space=null_space, budget=budget)
+                       null_space=null_space, budget=budget, rule=rule)
     if drop:
         stable = make_core(seed + 500) if drop == "twin" else None
     return AFBNSLA(stable, make_core(seed) if core else None, fusion, calib)
@@ -283,11 +284,13 @@ def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
 
 
 def budget_plan(best, rows):
-    """The slice path in alarm-budget mode, against replay baselines given the same calibration."""
+    """The slice path in alarm-budget mode, against the threshold rule of IncrementDET on the same
+    slices and against replay baselines given the same calibration."""
     plain = best_config(rows, [c for c in AFB_GRID if not c["core"]])
     plan = {"afb": best["afb"], "derpp": best["derpp"], "ewc": best["ewc"]}
     for e in BUDGETS:
         plan[f"afb:budget{e:g}"] = {**plain, "limit": None, "budget": e}
+        plan[f"afb:sidak{e:g}"] = {**plan[f"afb:budget{e:g}"], "rule": "sidak"}
         plan[f"derpp:budget{e:g}"] = {**best["derpp"], "calib": None, "group_eps": e}
         plan[f"ewc:budget{e:g}"] = {**best["ewc"], "calib": None, "group_eps": e}
     return plan

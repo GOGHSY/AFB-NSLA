@@ -79,3 +79,12 @@ The main model, its grid and its selection rule are those of round 3, unchanged.
   budget it stayed below 5 % of flows in all 42 validation runs (seven streams, six seeds).
 - It costs accuracy: on validation it was behind the better of DER++ and Replay+EWC on six of seven streams, by 0.2 to 16.6 points.
 - An audit that could withdraw old alarms was tried and dropped, because it never triggered at a 5 % budget.
+
+### Additions to the plan (2026-12-24 17:13, tuning running, still no test on CICIoT2023)
+- **Threshold rule of IncrementDET** (Du et al., 2026), applied to our slices, as a further comparison for the alarm-budget
+  mode. It has no setting to tune.
+- **SSF settings:** the authors' two published mask and weight settings times three learning rates, chosen per dataset on three
+  tuning seeds. 40 epochs at first and 8 per interval of 20,000 flows, instead of 200 epochs at a ten times lower rate.
+  It is run with 1 % (published) and 10 % of the later flows labelled, and stores as many flows as Task 0 has.
+- **Files now:** learners.py 7e73d3adc431b6f6, benchmark.py 9e183a7fbb273193, nids_data.py 23e6adb1784b7638, compare_ssf.py 3961dd4c9b66f523.
+  The changes add the rule above and move the CICIoT2023 file names to the downloader; the data are byte-identical.
