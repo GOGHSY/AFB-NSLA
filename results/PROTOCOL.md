@@ -171,3 +171,22 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   validation rows had no failure.
 - **Frozen files (SHA-256):** tally.py 30f35476b116fdcf, benchmark.py a460571c87b95585, learners.py 6218ae640105f60b, nids_data.py ba40c3ff8cd5eb92, compare_ssf.py 3961dd4c9b66f523.
   Everything is reported whatever it shows.
+
+### Outcome of round 6 (written after the test; no code, setting or rule was changed after seeing it)
+- All 33 jobs ended without an error. The 550 repeated round-3 runs on the five older datasets are identical to the stored ones.
+- **Accuracy / macro-F1, average of six datasets:** tally forest 90.2 / 85.8, DER++ 89.0 / 83.1, AFB-NSLA (neural) 89.0 / 82.9, Replay+EWC 88.3 / 82.4,
+  incremental forest 88.0 / 82.4, ER 88.1 / 82.0. Of 60 Holm-corrected comparisons: accuracy 35 wins, 21 ties, 4 losses; macro-F1 39 wins, 16 ties, 5 losses.
+  Every loss is on NSL-KDD.
+- **CICIoT2023, the only test set never used before:** highest accuracy, but not significantly above GPM+Replay, ER, DER++ and the incremental forest; macro-F1 ties with ER and
+  the incremental forest, which is slightly ahead.
+- **Overstatement:** 0.2 points on average over the five datasets other than NSL-KDD (frozen detector 1.9, the nine methods that keep learning 2.9 to 35.0).
+  **On NSL-KDD the audit fails:** it reports 98.5 % where the truth is 61.8 %, and six of the ten comparisons overstate significantly less. Over all six datasets ours is
+  6.3 points, the frozen detector 3.0, AFB-NSLA 6.5, DER++ 7.8.
+- **Bound:** above the truth in no case on four datasets, in 0.5 % of cases on CICIoT2023 and in every case on NSL-KDD. We expected failures on both official test sets; on UNSW-NB15
+  there were none.
+- **Self-checking with half of the memory is only partly confirmed as a remedy:** overstatement falls from 12.0 to 8.5 (ER), 7.8 to 7.4 (DER++) and 9.0 to 7.0 (Replay+EWC),
+  while true recall on older families falls by 4 to 8 points. We do not recommend it without stating this price.
+- **Hidden attacks:** no advantage in robustness, as expected. At 20 % without the filter macro-F1 is 81.3 for ours and 81.8 for AFB-NSLA.
+- **Long stream (33 tasks):** ours loses in macro-F1 (70.3 against 74.2 for DER++ and 74.1 for the incremental forest), and overstates by 0.4 points against
+  9.3 to 18.2.
+- **Not run yet:** SSF on the new test, the memory-size check on validation rows, and the timing.
