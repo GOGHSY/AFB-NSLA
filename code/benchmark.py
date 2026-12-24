@@ -4,6 +4,8 @@
     python code/benchmark.py final --data nsl unsw cic     # writes results/final_<data>.json
     python code/benchmark.py ablate --data nsl unsw cic    # writes results/ablate_<data>.json
     python code/benchmark.py budget --data nsl unsw cic    # writes results/budget_<data>.json
+    python code/benchmark.py hidden --data nsl unsw cic    # writes results/hidden_<data>.json
+    python code/benchmark.py long                          # writes results/long_iot33.json
 
 `tune` sees training files only. Every network and every forest may store up to 8,000 numbers; the
 boosted trees (TREES) have no such limit. `--methods` restricts `final` to some methods and keeps the other rows.
@@ -26,14 +28,18 @@ import numpy as np
 from sklearn.metrics import average_precision_score, roc_curve
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from learners import AFBNSLA, BoostedTrees, GroupCalibrated, PublishedAFBNSLA, SingleHead, SlicePath
-from nids_data import load_stream, load_tuning_stream
+from learners import (AFBNSLA, BoostedTrees, GroupCalibrated, PublishedAFBNSLA, SelfChecked, SingleHead, SlicePath,
+                      withheld_groups)
+from nids_data import _row_hash, load_stream, load_tuning_stream
 from tally import IncrementalForest, TallyForest
 
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 DATASETS = ["nsl", "unsw", "cic", "ton", "cic18", "iot"]
 MAX_PARAMS = 8000
 BUDGETS = (0.01, 0.05, 0.10)  # false-alarm budgets of the optional alarm-budget mode
+HIDDEN = (0.0, 0.05, 0.20)  # attacks of earlier families among the benign-labelled flows, relative to the benign flows
+REPLAY = ("er", "derpp", "ewc")  # the strongest networks that store flows
+CONTRADICTIONS = (0, 10, 100, 1000)  # flows for which the resistance of a new family is certified
 SEEDS = range(20, 30)  # reporting seeds
 TUNING_SEEDS = range(1000, 1008)
 CALIB = [None, ("set", 0.01), ("set", 0.03), ("limit", 0.01), ("limit", 0.03)]
@@ -79,7 +85,8 @@ def configs(method):
 def tally_ablations(cfg):
     """Variants of the tuned tally forest, each without one part."""
     return {"no_later": {**cfg, "later": False}, "no_memory": {**cfg, "memory": 0}, "stored_only": {**cfg, "kappa": 0.0},
-            "max_pool": {**cfg, "pool": "max"}, "one_tree": {**cfg, "shape": (1, cfg["shape"][1])}}
+            "max_pool": {**cfg, "pool": "max"}, "one_tree": {**cfg, "shape": (1, cfg["shape"][1])},
+            "no_receipts": {**cfg, "receipts": 0}}
 
 
 def ablations(cfg, rows):
@@ -106,6 +113,9 @@ def build(method, d, seed, cfg, n_tasks=4):
     if "group_eps" in cfg:
         eps = cfg.pop("group_eps")
         return GroupCalibrated(build(method, d, seed, cfg, n_tasks), eps, seed)
+    if cfg.pop("self_check", False):
+        model = build(method, d, seed, {**cfg, "b_mem": 100}, n_tasks)
+        return SelfChecked(model, n_tasks, seed)
     if method in TREES:
         return BoostedTrees(TREES[method], seed=seed, **cfg)
     if method in FORESTS:
@@ -164,6 +174,50 @@ def benign_alarms(model, tasks, split):
     return float(a.mean()), float((np.bincount(k, a) / np.bincount(k)).mean())
 
 
+def pattern_recall(alarms, X):
+    """Recall in which every group of near-identical attack flows counts once."""
+    k = np.unique(_row_hash(np.round(X, 2) + 0.0), return_inverse=True)[1]
+    return float((np.bincount(k, alarms) / np.bincount(k)).mean())
+
+
+def beliefs(model, first):
+    """What a detector can tell about its own recall on every family it has learned.
+
+    Ours reads its receipts and adds a lower confidence bound; so do replay methods that withhold flows for
+    this purpose. Other replay methods test themselves on their stored attack flows. The rest can only
+    repeat their last measurement (``first``), made right after learning.
+    """
+    if hasattr(model, "audit"):
+        return [(p if n else None, lo) for p, lo, n in model.audit()]
+    if hasattr(getattr(model, "buf", None), "slots"):
+        stored = [X[y == 1] for X, y, _ in model.buf.slots]
+        return [(float((model.score(X) > 0).mean()) if len(X) else None, None) for X in stored]
+    return [(r, None) for r in first]
+
+
+def set_aside(tasks, seed, share=0.3):
+    """Removes ``share`` of the attack patterns of every family from its training data. These flows
+    can reappear later, labelled as benign. Returns the new tasks and the removed flows per family."""
+    rng, out, pools = np.random.default_rng([seed, 71]), [], []
+    for t in tasks:
+        X, y = t["train"]
+        atk = np.where(y == 1)[0]
+        gone, _ = withheld_groups(rng, X[atk], share, len(atk), 0)
+        keep = np.ones(len(y), bool)
+        keep[atk[gone]] = False
+        out.append({**t, "train": (X[keep], y[keep])})
+        pools.append(X[atk[gone]])
+    return out, pools
+
+
+def reappear(rng, X, y, pools, share):
+    """Adds attacks of the earlier families, in equal parts and labelled as benign, up to ``share`` times the benign flows."""
+    n = int(share * (y == 0).sum() / len(pools))
+    H = np.concatenate([P[rng.choice(len(P), min(n, len(P)), False)] for P in pools])
+    p = rng.permutation(len(y) + len(H))
+    return np.concatenate([X, H])[p], np.concatenate([y, np.zeros(len(H), y.dtype)])[p]
+
+
 def without_calib(cfg):
     return json.dumps({k: v for k, v in cfg.items() if k != "calib"}, sort_keys=True)
 
@@ -182,7 +236,11 @@ def fitted(data, method, cfg, seed):
 
 def run(job):
     data, method, cfg, seed, kind = job
+    given, cfg = cfg, dict(cfg)
+    hidden, filtered = cfg.pop("hidden", None), cfg.pop("filter", False)
     tasks, d = stream(data, seed, kind)
+    if hidden is not None:
+        (tasks, pools), rng = set_aside(tasks, seed), np.random.default_rng([seed, 73])
     split = "val" if kind == "tune" else "test"
     T, shared = len(tasks), method in REFIT_FREE and kind == "tune"
     if shared:
@@ -191,14 +249,31 @@ def run(job):
     else:
         model = build(method, d, seed, cfg, T)
     acc, rec, fpr = (np.full((T, T), np.nan) for _ in range(3))
+    first, known, resists = [], [], []
     if method in JOINT and not shared:
         model.fit_task(*(np.concatenate([t["train"][i] for t in tasks]) for i in (0, 1)))
     for t in () if shared else range(T):
+        X, y = tasks[t]["train"]
+        if hidden and t:
+            X, y = reappear(rng, X, y, pools[:t], hidden)
+        if filtered and t:  # the usual defence: benign-labelled flows that already raise an alarm are not learned
+            keep = (y == 1) | (model.score(X) <= 0)
+            X, y = X[keep], y[keep]
         if method not in JOINT:
-            model.fit_task(*tasks[t]["train"])
+            model.fit_task(X, y)
+        pattern = []
         for j in range(t + 1):
-            m = evaluate(model.score(tasks[j][split][0]), tasks[j][split][1])
+            Xj, yj = tasks[j][split]
+            s = model.score(Xj)
+            m = evaluate(s, yj)
             acc[t, j], rec[t, j], fpr[t, j] = m["acc"], m["tpr"], m["fpr"]
+            if kind != "tune" and method not in JOINT:
+                pattern.append(pattern_recall(s[yj == 1] > 0, Xj[yj == 1]))
+        if pattern:  # what the detector believes about each family, and the truth per flow and per pattern
+            first.append(float((model.score(X[y == 1]) > 0).mean()))
+            known += [(t, j, *b, rec[t, j], pattern[j]) for j, b in enumerate(beliefs(model, first))]
+            if method == "tally":
+                resists.append([model.audit(n)[-1][:2] for n in CONTRADICTIONS])
     per = [evaluate(model.score(t[split][0]), t[split][1]) for t in tasks]
 
     def forgetting(R):
@@ -211,6 +286,13 @@ def run(job):
     if kind != "tune":
         out["r1"] = float(np.mean([recall_at(model.score(t[split][0]), t[split][1]) for t in tasks]))
         out["flow_fpr"], out["group_fpr"] = benign_alarms(model, tasks, split)
+        if method == "tally":  # share of the detected attacks for which the right family has the highest score
+            A = [t[split][0][(t[split][1] == 1) & (model.score(t[split][0]) > 0)] for t in tasks]
+            out["family"] = [float((model.family_scores(X).argmax(1) == i).mean()) if len(X) else None for i, X in enumerate(A)]
+        if known:
+            out["known"] = [[None if v is None else round(float(v), 4) for v in k] for k in known]
+        if resists:  # per family: recall that survives so many contradicting flows, and its lower bound
+            out["resists"] = np.round(resists, 4).tolist()
         # after each task: mean over the tasks seen so far
         out["steps"] = {k: [float(np.mean(R[t, : t + 1])) for t in range(T)] for k, R in (("acc", acc), ("tpr", rec), ("fpr", fpr))}
     if kind == "tune":
@@ -218,25 +300,31 @@ def run(job):
         tpr = [m["tpr"] for m, t in zip(sh, tasks) if t["shift"][1].sum() >= 5]
         out["shift"] = float(0.5 * (np.mean(tpr) + 1 - np.mean([m["fpr"] for m in sh])))
         out["select"] = 0.5 * (out["f1"] + out["shift"])
-    return dict(data=data, method=method, cfg=cfg, seed=seed, **out)
+    return dict(data=data, method=method, cfg=given, seed=seed, **out)
 
 
 def run_batch(jobs):
     return [run(j) for j in jobs]
 
 
-def run_all(jobs, workers):
-    """Batches keep the jobs of one stream together, and jobs of trees that can share a fit."""
-    jobs, batches = sorted(jobs, key=lambda j: (j[0], j[3], j[4])), []
+def make_batches(jobs, workers):
+    """Loading a stream is slow, so a batch holds jobs of one stream only (networks: of few streams).
+    Jobs of trees that can share a fit stay together."""
+    jobs = sorted(jobs, key=lambda j: (j[0], j[3], j[4]))
     nets = [j for j in jobs if j[1] not in REFIT_FREE]
     size = max(1, len(nets) // (workers * 6))
-    shared = {}
+    streams = {}
     for j in jobs:
         if j[1] in REFIT_FREE:
-            shared.setdefault((j[0], j[1], j[3], j[4], without_calib(j[2])), []).append(j)
-    batches = list(shared.values()) + [nets[i : i + size] for i in range(0, len(nets), size)]
+            streams.setdefault((j[0], j[3], j[4]), {}).setdefault((j[1], without_calib(j[2])), []).append(j)
+    parts = -(-workers // max(1, len(streams)))
+    batches = [[j for fit in list(s.values())[i::parts] for j in fit] for s in streams.values() for i in range(parts)]
+    return [b for b in batches if b] + [nets[i : i + size] for i in range(0, len(nets), size)]
+
+
+def run_all(jobs, workers):
     with ProcessPoolExecutor(workers) as ex:
-        return [r for b in ex.map(run_batch, batches) for r in b]
+        return [r for b in ex.map(run_batch, make_batches(jobs, workers)) for r in b]
 
 
 def key(method, cfg):
@@ -311,18 +399,33 @@ def budget_plan(best):
     return plan
 
 
+def hidden_plan(best):
+    """Attacks of earlier families reappear in the benign-labelled traffic. No method uses a threshold rule here,
+    because such rules would learn from the wrong labels too. All methods run with and without a filter, the
+    replay networks also with half of their memory reserved for checking themselves."""
+    plan = {}
+    for m in (*REPLAY, "irf", "afb", "tally"):
+        for h in HIDDEN:
+            cfg = {**best[m], "calib": None, "hidden": h}
+            plan[f"{m}:hidden{h:g}"] = cfg
+            plan[f"{m}:hidden{h:g}:filter"] = {**cfg, "filter": True}
+            if m in REPLAY:
+                plan[f"{m}:hidden{h:g}:self_check"] = {**cfg, "self_check": True}
+    return plan
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["tune", "final", "ablate", "budget"])
-    ap.add_argument("--data", nargs="+", default=DATASETS, choices=DATASETS)
+    ap.add_argument("stage", choices=["tune", "final", "ablate", "budget", "hidden", "check", "long"])
+    ap.add_argument("--data", nargs="+", choices=DATASETS)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--resume", action="store_true", help="tune: reuse rows of an existing tuning log")
     ap.add_argument("--dedup", action="store_true", help="drop test rows whose features also occur in training")
     ap.add_argument("--methods", nargs="+", choices=[*METHODS, *TREES, "afb_v1"], help="tune, final: only these methods")
     a = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
-    for data in a.data:
-        path = RESULTS / f"tuned_{data}.json"
+    for data in ["iot33"] if a.stage == "long" else a.data or DATASETS:
+        path = RESULTS / f"tuned_{data.removesuffix('33')}.json"  # the long stream uses the settings of CICIoT2023
         if a.stage == "tune":
             log = RESULTS / f"tuning_log_{data}.json"
             old = json.loads(log.read_text()) if a.resume and log.exists() else ()
@@ -344,6 +447,12 @@ def main():
                 plan = {m: c for m, c in plan.items() if m.split(":")[0] in a.methods}
         if a.stage == "budget":
             plan = budget_plan(best)
+        if a.stage == "hidden":
+            plan = hidden_plan(best)
+        if a.stage == "check":  # replay methods that keep half of their stored flows for checking themselves
+            plan = {f"{m}:self_check": {**best[m], "self_check": True} for m in REPLAY}
+        if a.stage == "long":
+            plan = {m: best[m] for m in (*REPLAY, "irf", "afb", "tally", "joint")}
         kind = "dedup" if a.dedup else "test"
         rows = run_all([(data, m.split(":")[0], c, s, kind) for m, c in plan.items() for s in SEEDS], a.workers)
         names = {key(m.split(":")[0], c): m for m, c in reversed(plan.items())}

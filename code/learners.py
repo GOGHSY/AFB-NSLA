@@ -6,6 +6,7 @@ continual-learning mechanism rather than from the training recipe.
 """
 
 import numpy as np
+from scipy.stats import beta
 
 EPS = 1e-8
 SILENT = 1e6  # threshold of a model that may never raise an alarm; finite, so that scores can still be ranked
@@ -80,18 +81,23 @@ def fpr_offset(z, y, calib):
     return max(0.0, c) if kind == "limit" else c
 
 
-def withheld_groups(rng, B, frac=0.2, cap=5000):
-    """Withhold whole groups of near-identical benign flows for calibration.
+def withheld_groups(rng, B, frac=0.2, cap=5000, least=1):
+    """Withhold whole groups of near-identical flows, for calibration or for checking.
 
-    Benign traffic arrives in bursts of near-identical flows, so single flows are not
-    exchangeable; groups are a better unit. Returns the mask of the withheld rows and one random
-    representative of each withheld group.
+    Traffic arrives in bursts of near-identical flows, so single flows are not exchangeable;
+    groups are a better unit. Returns the mask of the withheld rows and one random
+    representative of each withheld group. At least one group always remains for training.
     """
     k = np.unique(np.round(B, 2), axis=0, return_inverse=True)[1].ravel()
     n = k.max() + 1
-    out = np.isin(k, rng.permutation(n)[: max(1, min(cap, int(frac * n)))])
+    out = np.isin(k, rng.permutation(n)[: min(n - 1, max(least, min(cap, int(frac * n))))])
     p = rng.permutation(np.where(out)[0])
     return out, B[p[np.unique(k[p], return_index=True)[1]]]
+
+
+def recall_bound(k, n, level=0.95):
+    """One-sided lower confidence bound (Clopper-Pearson) on the recall if k of n withheld patterns are detected."""
+    return float(beta.ppf(1 - level, k, n - k + 1)) if k else 0.0
 
 
 def withhold_groups(rng, X, y):
@@ -370,10 +376,37 @@ class GroupCalibrated:
         X, y, C = withhold_groups(self.rng, X, y)
         self.m.fit_task(X, y)
         z = np.sort(self.m.score(C))
-        self.offset = max(0.0, float(z[-max(1, int(self.eps * (len(z) + 1)))]))
+        self.offset = max(0.0, float(z[-max(1, int(self.eps * (len(z) + 1)))])) if len(z) else SILENT
 
     def score(self, X):
         return self.m.score(X) - self.offset
+
+
+class SelfChecked:
+    """A replay method that keeps half of its 200 stored flows for checking itself: withheld attack
+    flows that it never trains on, evenly divided over the families. The control for the receipts."""
+
+    def __init__(self, model, n_tasks, seed=0):
+        self.m, self.quota, self.rng, self.kept = model, 100 // n_tasks, np.random.default_rng([seed, 31]), []
+
+    def param_count(self):
+        return self.m.param_count()
+
+    def fit_task(self, X, y):
+        atk = np.where(y == 1)[0]
+        out, reps = withheld_groups(self.rng, X[atk], 0.1, self.quota, 0)
+        keep = np.ones(len(y), bool)
+        keep[atk[out]] = False
+        self.kept.append(reps)
+        self.m.fit_task(X[keep], y[keep])
+
+    def score(self, X):
+        return self.m.score(X)
+
+    def audit(self):
+        """Per family: share of the withheld flows that raise an alarm, a lower bound on the recall, their number."""
+        k = [int((self.m.score(R) > 0).sum()) if len(R) else 0 for R in self.kept]
+        return [(a / len(R) if len(R) else 0.0, recall_bound(a, len(R)), len(R)) for a, R in zip(k, self.kept)]
 
 
 class BoostedTrees:

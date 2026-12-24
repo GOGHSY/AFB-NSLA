@@ -95,5 +95,24 @@
    0.03
   ],
   "pos_cap": 5.0
+ },
+ "tally": {
+  "shape": [
+   6,
+   0.25
+  ],
+  "calib": [
+   "set",
+   0.03
+  ],
+  "pos_cap": 1.0
+ },
+ "irf": {
+  "shape": [
+   3,
+   0.25
+  ],
+  "calib": null,
+  "pos_cap": 5.0
  }
 }

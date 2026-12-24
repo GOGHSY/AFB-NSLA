@@ -87,5 +87,21 @@
   ],
   "calib": null,
   "pos_cap": 5.0
+ },
+ "tally": {
+  "shape": [
+   3,
+   0.5
+  ],
+  "calib": null,
+  "pos_cap": 1.0
+ },
+ "irf": {
+  "shape": [
+   6,
+   0.25
+  ],
+  "calib": null,
+  "pos_cap": 5.0
  }
 }

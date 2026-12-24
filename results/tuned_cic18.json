@@ -68,5 +68,51 @@
   "pos_cap": 5.0,
   "fusion": "min",
   "calib": null
+ },
+ "tally": {
+  "shape": [
+   3,
+   0.25
+  ],
+  "calib": null,
+  "pos_cap": 5.0
+ },
+ "irf": {
+  "shape": [
+   6,
+   0.5
+  ],
+  "calib": null,
+  "pos_cap": 5.0
+ },
+ "hgb": {
+  "tree": [
+   0.2,
+   31
+  ],
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 5.0
+ },
+ "hgb_joint": {
+  "tree": [
+   0.2,
+   31
+  ],
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 1.0
+ },
+ "hgb_spec": {
+  "tree": [
+   0.1,
+   15
+  ],
+  "calib": null,
+  "pos_cap": 1.0
  }
 }

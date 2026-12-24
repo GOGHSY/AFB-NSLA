@@ -58,7 +58,8 @@ TASK_NAMES = {
     "cic18": ["Brute force", "DDoS", "Web attack", "Botnet"],
     "iot": list(IOT_FAMILIES),
 }
-BY_DAY = ("cic", "cic18", "iot")  # benign rows belong to a task by capture time, as -1 - task
+TASK_NAMES["iot33"] = [f"type {t + 1}" for t in range(33)]
+BY_DAY = ("cic", "cic18", "iot", "iot33")  # benign rows belong to a task by capture time, as -1 - task
 
 
 def _row_hash(X):
@@ -243,8 +244,24 @@ def _subsample(rng, idx, f, cap):
 
 
 def _split_tasks(name, seed, rng, cap):
-    """Training/test pools: ``(X, f, group, train_idx)`` and ``(X_test, f_test, test_idx)``."""
-    data = _cached(name, RAW[name])
+    """Training/test pools: ``(X, f, group, train_idx)`` and ``(X_test, f_test, test_idx)``.
+
+    'iot33' is CICIoT2023 with one task per attack type, in random order. The types of a category
+    share the benign traffic of its period evenly.
+    """
+    raw = name.removesuffix("33")
+    data = _cached(raw, RAW[raw])
+    if raw != name:
+        X, f, g = data
+        types = rng.permutation(np.unique(g[f >= 0]))
+        new = {k: t for t, k in enumerate(types)}
+        category = np.array([f[g == k].max() for k in types])
+        f = np.array([new.get(k, -1) for k in g]) * (f >= 0) + f * (f < 0)
+        for c in range(len(TASK_NAMES[raw])):
+            rows = rng.permutation(np.where(f == -1 - c)[0])
+            for t, part in zip(np.where(category == c)[0], np.array_split(rows, (category == c).sum())):
+                f[part] = -101 - t
+        data = X, np.where(f <= -101, f + 100, f), g
     if len(data) == 5:  # official test partition
         X, f, g, Xte, fte = data
     else:

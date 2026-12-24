@@ -2,7 +2,7 @@
 
     python code/report.py        # writes paper/tables/*.tex and results/SUMMARY.md
 
-Significance: two-sided paired t-tests over seeds, Holm-corrected over the eight baselines within
+Significance: two-sided paired t-tests over seeds, Holm-corrected over the ten baselines within
 each dataset and metric. The first version of AFB-NSLA is tested separately, without correction.
 """
 
@@ -16,25 +16,32 @@ from scipy import stats
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nids_data import TASK_NAMES
+from tally import TallyForest
 
 ROOT = Path(__file__).resolve().parent.parent
 RES, TAB = ROOT / "results", ROOT / "paper" / "tables"
 DATA = {"nsl": "NSL-KDD", "unsw": "UNSW-NB15", "cic": "CIC-IDS2017", "ton": "TON_IoT", "cic18": "CSE-CIC-IDS2018",
         "iot": "CICIoT2023"}
 TEX = {d: n.replace("_", r"\_") for d, n in DATA.items()}
-OURS = "afb"
-BASELINES = ["frozen", "ft", "lwf", "ewc", "gpm", "gpmr", "er", "derpp"]
+FEATURES = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78, "iot": 57}
+OURS = "tally"
+BASELINES = ["frozen", "ft", "lwf", "ewc", "gpm", "gpmr", "er", "derpp", "afb", "irf"]
 NAMES = {
     "frozen": "Frozen Task-0", "ft": "Naive fine-tuning", "lwf": "LwF", "ewc": "Replay+EWC", "gpm": "GPM",
-    "gpmr": "GPM+Replay", "er": "ER", "derpp": "DER++", "afb_v1": "AFB-NSLA (first version)", OURS: "AFB-NSLA (ours)", "joint": "Joint training (reference)",
+    "gpmr": "GPM+Replay", "er": "ER", "derpp": "DER++", "afb": "AFB-NSLA (neural)", "irf": "Incremental forest", OURS: "Tally forest (ours)",
+    "joint": "Joint training (reference)", "afb_v1": "AFB-NSLA, first version",
 }
+REFERENCE = ("joint", "afb_v1")  # shown, but never marked as best
 TREES = {"hgb": "Boosted trees, refitted + 200 flows", "hgb_spec": "Boosted trees, one per task + max", "hgb_joint": "Boosted trees, all data (reference)"}
 METRICS = [("acc", "Acc.", 1), ("f1", "Macro-F1", 1), ("tpr", "Recall", 1), ("fpr", "FPR", -1),
            ("pr", "PR-AUC", 1), ("cf", "CF", -1), ("rf", "Recall forg.", -1)]
-ABL = {OURS: "Full method", f"{OURS}:no_nullspace": "$-$ null-space projection", f"{OURS}:no_limit": "$-$ FPR limit per slice",
-       f"{OURS}:with_limit": "$+$ FPR limit per slice (3%)", f"{OURS}:other_fusion": "other fusion (mean/min)",
-       f"{OURS}:slices_only": "slices only, no core", f"{OURS}:with_core": "$+$ consensus core", f"{OURS}:core_only": "half-size core only",
-       f"{OURS}:two_cores": "two cores, no slices"}
+ABL = {OURS: "Full method", f"{OURS}:no_later": "$-$ counting of later traffic", f"{OURS}:no_memory": "$-$ stored flows",
+       f"{OURS}:stored_only": "$-$ current traffic as a stand-in", f"{OURS}:max_pool": "maximum instead of sum",
+       f"{OURS}:one_tree": "one tree per family", f"{OURS}:no_receipts": "$-$ receipts (no self-audit)"}
+ABL_AFB = {"afb": "Full method", "afb:no_nullspace": "$-$ null-space projection", "afb:no_limit": "$-$ FPR limit per slice",
+           "afb:with_limit": "$+$ FPR limit per slice (3%)", "afb:other_fusion": "other fusion (mean/min)",
+           "afb:slices_only": "slices only, no core", "afb:with_core": "$+$ consensus core", "afb:core_only": "half-size core only",
+           "afb:two_cores": "two cores, no slices"}
 
 
 def load(stage, data):
@@ -59,10 +66,12 @@ def col(rows, k):
 
 def paired(rows, metric, others):
     """{method: (mean difference ours - other, Holm-adjusted p)}"""
-    a, raw = col(rows[OURS], metric), {}
-    for m in others:
-        d = a - col(rows[m], metric)
-        raw[m] = (d.mean(), 1.0 if np.allclose(d, 0) else stats.ttest_1samp(d, 0).pvalue)
+    return holm({m: col(rows[OURS], metric) - col(rows[m], metric) for m in others})
+
+
+def holm(diffs):
+    """Two-sided t-tests of the paired differences: {method: (mean difference, Holm-adjusted p)}"""
+    raw = {m: (d.mean(), 1.0 if np.allclose(d, 0) else stats.ttest_1samp(d, 0).pvalue) for m, d in diffs.items()}
     adj, prev = {}, 0.0
     for i, m in enumerate(sorted(raw, key=lambda m: raw[m][1])):
         prev = max(prev, min(1.0, raw[m][1] * (len(raw) - i)))
@@ -73,10 +82,10 @@ def paired(rows, metric, others):
 def compact(R, pair, means=False):
     """Methods x datasets for two metrics. Superscripts mark Holm-significant differences from ours."""
     ks = [m for m in METRICS if m[0] in pair]
-    ms, tex = list(NAMES), []
+    ms, tex = [m for m in NAMES if m != "afb_v1"], []
     vals = {(d, k, m): col(R[d][m], k).mean() for d in R for k, _, _ in ks for m in ms}
     avg = {(k, m): np.mean([vals[d, k, m] for d in R]) for k, _, _ in ks for m in ms}
-    top = lambda f, s: max((m for m in ms if m != "joint"), key=lambda m: s * f(m))
+    top = lambda f, s: max((m for m in ms if m not in REFERENCE), key=lambda m: s * f(m))
     for m in ms:
         t = []
         for d in R:
@@ -92,7 +101,7 @@ def compact(R, pair, means=False):
             for k, _, s in ks:
                 x = num(avg[k, m])
                 t.append(r"\textbf{%s}" % x if m == top(lambda q: avg[k, q], s) else x)
-        rule = r"\midrule " if m in ("afb_v1", "joint") else ""
+        rule = r"\midrule " if m in ("afb", OURS, "joint") else ""
         tex.append(rule + NAMES[m] + " & " + " & ".join(t) + r" \\")
     return "\n".join(tex)
 
@@ -101,7 +110,7 @@ def main_table(R):
     tex, md = [], ["| Dataset | Method | Params | " + " | ".join(n for _, n, _ in METRICS) + " |", "|:--|:--|--:|" + "--:|" * len(METRICS)]
     for d, rows in R.items():
         ms = [m for m in NAMES if m in rows]
-        best = {k: max((m for m in ms if m != "joint"), key=lambda m: s * col(rows[m], k).mean()) for k, _, s in METRICS if k not in ("cf", "rf")}
+        best = {k: max((m for m in ms if m not in REFERENCE), key=lambda m: s * col(rows[m], k).mean()) for k, _, s in METRICS if k not in ("cf", "rf")}
         tex.append(rf"\midrule \multicolumn{{9}}{{l}}{{\textbf{{{TEX[d]}}} ({len(rows[OURS])} seeds)}}\\")
         for m in ms:
             t, k_ = [], []
@@ -113,7 +122,7 @@ def main_table(R):
                 k_.append(("**%s**" if b else "%s") % num(v.mean()) + " ± %.1f" % sd)
             if m == "joint":
                 t[-2:] = k_[-2:] = ["--", "--"]
-            p = rows[m][0]["params"]
+            p = round(np.mean([r["params"] for r in rows[m]]))
             tex.append(f"{NAMES[m]} & {p:,} & " + " & ".join(t) + r" \\")
             md.append(f"| {DATA[d]} | {NAMES[m]} | {p:,} | " + " | ".join(k_) + " |")
     return "\n".join(tex), "\n".join(md)
@@ -139,31 +148,38 @@ def per_task(R, iot=False):
         if (d == "iot") != iot:  # seven tasks, so it has its own table
             continue
         tex.append(rf"\midrule \textbf{{{TEX[d]}}} & " + " & ".join(TASK_NAMES[d]) + r" & FPR \\ \midrule")
-        for m in ("frozen", "ewc", "er", "derpp", OURS, "joint"):
+        for m in ("ewc", "derpp", "afb", "irf", OURS, "joint"):
             v = 100 * np.mean([r["per_tpr"] for r in rows[m]], 0)
             tex.append(NAMES[m] + " & " + " & ".join(f"{x:.1f}" for x in v) + f" & {col(rows[m], 'fpr').mean():.1f}" + r" \\")
     return "\n".join(tex)
 
 
-def ablation(A):
-    ds = [d for d in A if A[d]]
-    tex, md = [], ["| Variant | " + " | ".join(f"{DATA[d]} Acc. | Δ | p" for d in ds) + " |", "|:--|" + "--:|" * (3 * len(ds))]
-    for v, name in ABL.items():
+def ablation(A, names, metric="acc"):
+    """Mean of the full method and change per variant, with uncorrected paired t-tests over seeds."""
+    base = next(iter(names))
+    ds = [d for d in A if A[d] and base in A[d]]
+    tex, md = [], ["| Variant | " + " | ".join(f"{DATA[d]} | Δ | p" for d in ds) + " | Average |", "|:--|" + "--:|" * (3 * len(ds) + 1)]
+    for v, name in names.items():
         if not any(v in A[d] for d in ds):
             continue
-        t, k = [], []
+        t, k, means = [], [], []
         for d in ds:
             if v not in A[d]:  # the variant does not apply to the configuration chosen for d
-                t += ["", ""]
+                t.append("")
                 k += ["", "", ""]
                 continue
-            full, x = col(A[d][OURS], "acc"), col(A[d][v], "acc")
-            diff = x - full
+            x = col(A[d][v], metric)
+            diff = x - col(A[d][base], metric)
             p = None if np.allclose(diff, 0) else stats.ttest_1samp(diff, 0).pvalue
             ps = "--" if p is None else ("<0.001" if p < 0.001 else f"{p:.3f}")
             star = "^{*}" if p is not None and p < 0.05 else ""
-            t += [f"{x.mean():.1f}", "" if v == OURS else f"${num(diff.mean(), '+.2f')}{star}$"]
-            k += [f"{x.mean():.1f}", "--" if v == OURS else num(diff.mean(), "+.2f"), ps]
+            t.append(num(x.mean()) if v == base else f"${num(diff.mean(), '+.1f')}{star}$")
+            k += [num(x.mean()), "--" if v == base else num(diff.mean(), "+.2f"), ps]
+            means.append(x.mean())
+        full = len(means) == len(ds)
+        avg = np.mean(means) - (0 if v == base else np.mean([col(A[d][base], metric).mean() for d in ds])) if full else None
+        t.append("" if avg is None else num(avg) if v == base else f"${num(avg, '+.1f')}$")
+        k.append(num(np.mean(means)) if full else "")
         tex.append(name.replace("%", r"\%") + " & " + " & ".join(t) + r" \\")
         md.append("| " + name.replace("$-$", "−").replace("$+$", "+") + " | " + " | ".join(k) + " |")
     return "\n".join(tex), "\n".join(md)
@@ -199,10 +215,9 @@ def references(R, S):
     return "\n".join(tex), "\n".join(md)
 
 
-BUDGET = {OURS: "Main model (no budget)", "derpp": "DER++ (no budget)", "ewc": "Replay+EWC (no budget)",
+BUDGET = {OURS: "Tally forest, no budget", "derpp": "DER++, no budget", "ewc": "Replay+EWC, no budget",
           **{f"{m}:budget{e}": f"{n}, {l}" for e, l in (("0.01", "1%"), ("0.05", "5%"), ("0.1", "10%"))
-             for m, n in ((OURS, "Budget mode"), ("derpp", "DER++ calibrated"), ("ewc", "Replay+EWC calibrated"))},
-          **{f"{OURS}:sidak{e}": f"IncrementDET thresholds on our slices, {l}" for e, l in (("0.01", "1%"), ("0.05", "5%"), ("0.1", "10%"))}}
+             for m, n in ((OURS, "Tally forest"), ("derpp", "DER++"), ("ewc", "Replay+EWC"))}}
 
 
 def budget(Q):
@@ -222,21 +237,156 @@ def budget(Q):
 def low_fpr(R):
     """Recall at a false-positive rate of 1%, with the threshold set on the test scores."""
     tex, md = [], ["| Method | " + " | ".join(DATA[d] for d in R) + " | Average |", "|:--|" + "--:|" * (len(R) + 1)]
-    ms = [m for m in (*NAMES, *TREES) if all(m in R[d] for d in R)]
-    nets = [m for m in ms if m not in TREES and m != "joint"]
+    ms = [m for m in (*NAMES, *TREES) if m != "afb_v1" and all(m in R[d] for d in R)]
+    nets = [m for m in ms if m not in TREES and m not in REFERENCE]
     v = {m: [col(R[d][m], "r1").mean() for d in R] for m in ms}
     v = {m: x + [np.mean(x)] for m, x in v.items()}
     for m in ms:
         b = [m in nets and v[m][i] == max(v[q][i] for q in nets) for i in range(len(R) + 1)]
         name = {**NAMES, **TREES}[m]
-        tex.append((r"\midrule " if m in ("afb_v1", "joint", "hgb") else "") + name + " & " + " & ".join((r"\textbf{%s}" if q else "%s") % num(x) for x, q in zip(v[m], b)) + r" \\")
+        tex.append((r"\midrule " if m in ("afb", OURS, "joint", "hgb") else "") + name + " & " + " & ".join((r"\textbf{%s}" if q else "%s") % num(x) for x, q in zip(v[m], b)) + r" \\")
         md.append(f"| {name} | " + " | ".join(("**%s**" if q else "%s") % num(x) for x, q in zip(v[m], b)) + " |")
     return "\n".join(tex), "\n".join(md)
 
 
-def steps_figure(rows, budgeted):
+def knowledge(rows):
+    """What a detector believes about its recall on older families, against the truth on test data.
+
+    One value per run: averages over all earlier families after every task. ``over`` is the overstatement, the part
+    by which the belief exceeds the truth. Beliefs from single flows are compared with the recall per flow,
+    beliefs from patterns (ours, and the self-checking control) with the recall per pattern.
+    """
+    out = {}
+    for r in rows:
+        K = [k for k in r["known"] if k[1] < k[0] and k[2] is not None]
+        b, y = (np.array([k[i] for k in K]) for i in (2, 5 if r["method"] == OURS or r["cfg"].get("self_check") else 4))
+        v = dict(believed=b.mean(), true=y.mean(), over=np.maximum(0, b - y).mean(), off=np.abs(b - y).mean(), wrong=(b - y > 0.05).mean())
+        if K[0][3] is not None:
+            lo = np.array([k[3] for k in K])
+            v |= dict(bound=lo.mean(), broken=(lo > y).mean(), bound_over=np.maximum(0, lo - y).mean())
+        for k, x in v.items():
+            out.setdefault(k, []).append(100 * x)
+    return {k: np.array(v) for k, v in out.items()}
+
+
+CHECKED = {**{m: NAMES[m] for m in ("ft", "lwf", "gpm", "gpmr", "er", "derpp", "ewc", "irf", "frozen", "afb", OURS)},
+           "er:self_check": "ER, half of its memory for checks", "derpp:self_check": "DER++, half of its memory for checks",
+           "ewc:self_check": "Replay+EWC, half of its memory for checks"}
+
+
+def self_knowledge(R, C):
+    """Overstatement per method and dataset; on average also believed and true recall and the lower bound."""
+    ms = [m for m in CHECKED if all(m in R[d] or m in C.get(d, {}) for d in R)]
+    V = {(d, m): knowledge(R[d][m] if m in R[d] else C[d][m]) for d in R for m in ms}
+    tex, md = [], ["| Method | " + " | ".join(f"{DATA[d]}: believed / true / overstated" for d in R) + " | Average | Average 95 % bound |", "|:--|" + "--:|" * (len(R) + 2)]
+    for m in ms:
+        t, k = [], []
+        for d in R:
+            x = num(V[d, m]["over"].mean())
+            if m in BASELINES:  # superscripts: the overstatement differs significantly from ours
+                diff, p = holm({q: V[d, OURS]["over"] - V[d, q]["over"] for q in BASELINES})[m]
+                x = f"${x}{mark(diff, p, -1)}$"
+            t.append(x)
+            k.append(" / ".join(num(V[d, m][q].mean()) for q in ("believed", "true", "over")))
+        a = {q: num(np.mean([V[d, m][q].mean() for d in R])) if q in V[d, m] else "--" for q in ("believed", "true", "over", "bound")}
+        rule = r"\midrule " if m in ("frozen", OURS, "er:self_check") else ""
+        tex.append(rule + CHECKED[m] + " & " + " & ".join([*t, a["over"], a["believed"], a["bound"], a["true"]]) + r" \\")
+        md.append(f"| {CHECKED[m]} | " + " | ".join([*k, " / ".join(a[q] for q in ("believed", "true", "over")), a["bound"]]) + " |")
+    for m in ms:
+        if all("bound" in V[d, m] for d in R):
+            md += ["", f"{CHECKED[m]}: mean 95 % lower bound, and share of cases in which it exceeded the true recall per pattern: "
+                   + "; ".join(f"{DATA[d]} {num(V[d, m]['bound'].mean())} ({num(V[d, m]['broken'].mean())} %)" for d in R) + "."]
+    return "\n".join(tex), "\n".join(md)
+
+
+HIDDEN = {"er": "ER", "derpp": "DER++", "ewc": "Replay+EWC", "irf": "Incremental forest", "afb": "AFB-NSLA (neural)", OURS: "Tally forest (ours)"}
+SHARES = ("0", "0.05", "0.2")
+MODES = {"": "", ":filter": ", filtered", ":self_check": ", self-checking"}
+
+
+def hidden_rows(H, m, share, mode, key):
+    """One array of runs per dataset, for one method and one share of old attacks labelled as benign."""
+    rows = [H[d][f"{m}:hidden{share}{mode}"] for d in H]
+    return [col(v, key) if key in ("acc", "f1", "tpr", "fpr") else knowledge(v)[key] for v in rows]
+
+
+def hidden_average(*args):
+    return np.mean([v.mean() for v in hidden_rows(*args)])
+
+
+def hidden(H):
+    """Old attacks reappear, labelled as benign: macro-F1, true recall on older families and overstatement."""
+    has = lambda m, mode: all(f"{m}:hidden{s}{mode}" in H[d] for d in H for s in SHARES)
+    ks = ("f1", "true", "over")
+    tex, md = [], ["| Method | " + " | ".join(f"{100 * float(s):g} % hidden: F1 / recall on older families / overstated" for s in SHARES) + " |", "|:--|" + "--:|" * len(SHARES)]
+    for mode, text in MODES.items():
+        ms = [m for m in HIDDEN if has(m, mode)]
+        for m in ms:
+            c = [[num(hidden_average(H, m, s, mode, k)) for s in SHARES] for k in ks]
+            rule = r"\midrule " if mode and m == ms[0] else ""
+            tex.append(rule + HIDDEN[m] + text + " & " + " & ".join(x for q in c for x in q) + r" \\")
+            md.append(f"| {HIDDEN[m]}{text} | " + " | ".join(" / ".join(c[k][i] for k in range(3)) for i in range(len(SHARES))) + " |")
+    for k, title in (("f1", "Macro-F1"), ("true", "True recall on older families"), ("over", "Overstatement")):
+        md += ["", f"{title} per dataset at 0 / 5 / 20 % hidden attacks:", "", "| Method | " + " | ".join(DATA[d] for d in H) + " |", "|:--|" + "--:|" * len(H)]
+        for mode, text in MODES.items():
+            for m in HIDDEN:
+                if has(m, mode):
+                    v = [hidden_rows(H, m, s, mode, k) for s in SHARES]
+                    md.append(f"| {HIDDEN[m]}{text} | " + " | ".join(" / ".join(num(x[i].mean()) for x in v) for i in range(len(H))) + " |")
+    return "\n".join(tex), "\n".join(md)
+
+
+def belief_figure(H):
+    """One small panel per method: believed and true recall on older families against the share of hidden attacks."""
+    ms = ["er", "derpp", "ewc", "irf", OURS]
+    tex = [r"\definecolor{believed}{HTML}{F47230}", r"\definecolor{truth}{HTML}{257DE0}", r"\begin{tikzpicture}",
+           rf"\begin{{groupplot}}[group style={{group size={len(ms)} by 1,horizontal sep=3.5mm,yticklabels at=edge left}}, width=0.245\linewidth, height=43mm,",
+           r"  xmin=-0.15, xmax=2.15, ymin=40, ymax=100, xtick={0,1,2}, xticklabels={0,5,20}, axis lines=left, axis line style={black!45,-},",
+           r"  ymajorgrids, major grid style={black!10}, tick style={draw=none}, tick label style={font=\scriptsize},",
+           r"  every axis label/.append style={font=\scriptsize}, title style={font=\scriptsize,yshift=-1.5mm},",
+           r"  legend style={draw=none,fill=none,font=\scriptsize,legend columns=2,/tikz/every even column/.append style={column sep=3mm}}]"]
+    for i, m in enumerate(ms):
+        opts = [f"title={{{HIDDEN[m]}}}"] + ([r"ylabel={Recall on older families (\%)}", "legend to name=beliefs"] if i == 0 else [])
+        opts += [r"xlabel={Old attacks labelled benign (\% of benign flows)}"] if i == 2 else []
+        tex.append(rf"\nextgroupplot[{','.join(opts)}]")
+        for key, name, style in (("bound" if m == OURS else "believed", "what the detector reports (ours: its lower bound)", "believed,dashed,mark=square*"), ("true", "truth", "truth,mark=*")):
+            pts = " ".join(f"({x},{hidden_average(H, m, s, '', key):.2f})" for x, s in enumerate(SHARES))
+            tex.append(rf"\addplot[{style},line width=1pt,mark size=1.6pt,mark options={{solid}}] coordinates {{{pts}}};")
+            if i == 0:
+                tex.append(rf"\addlegendentry{{{name}}}")
+    return "\n".join(tex + [r"\end{groupplot}", r"\end{tikzpicture}", "", r"\ref{beliefs}"])
+
+
+def resistance(R):
+    """Certified before any later data are seen: share of a family that survives n contradicting flows."""
+    ns = (0, 10, 100, 1000)
+    tex, md = [], ["| Dataset | " + " | ".join(f"n = {n}: share (95 % bound)" for n in ns) + " |", "|:--|" + "--:|" * len(ns)]
+    for d in R:
+        v = 100 * np.mean([np.mean(r["resists"], 0) for r in R[d][OURS]], 0)  # over families and seeds
+        c = [f"{num(p)} ({num(lo)})" for p, lo in v]
+        tex.append(f"{TEX[d]} & " + " & ".join(c) + r" \\")
+        md.append(f"| {DATA[d]} | " + " | ".join(c) + " |")
+    return "\n".join(tex), "\n".join(md)
+
+
+def long_stream(L):
+    """33 tasks, one attack type each."""
+    tex, md = [], ["| Method | Acc. | Macro-F1 | Recall | FPR | Believed / true recall on older types | Overstated |", "|:--|--:|--:|--:|--:|--:|--:|"]
+    for m in ("er", "derpp", "ewc", "irf", "afb", OURS, "joint"):
+        c = [f"{num(col(L[m], k).mean())}" for k in ("acc", "f1", "tpr", "fpr")]
+        if m == "joint":
+            c += ["--", "--"]
+        else:
+            v = knowledge(L[m])
+            c += [f"{num(v['believed'].mean())} / {num(v['true'].mean())}", num(v["over"].mean())]
+        tex.append((r"\midrule " if m in (OURS, "joint") else "") + NAMES[m] + " & " + " & ".join(c) + r" \\")
+        md.append(f"| {NAMES[m]} | " + " | ".join(c) + " |")
+    return "\n".join(tex), "\n".join(md)
+
+
+def steps_figure(rows):
     """Two panels: mean false-positive rate and recall over the tasks seen so far, after each task."""
-    series = [("AFB-NSLA", "257de0", "*", rows[OURS]), ("Budget mode, 5\\%", "f47230", "square*", budgeted[f"{OURS}:budget0.05"]),
+    series = [("Tally forest", "257de0", "*", rows[OURS]), ("Incremental forest", "f47230", "square*", rows["irf"]),
               ("DER++", "00b894", "triangle*", rows["derpp"])]
     n = len(series[0][3][0]["steps"]["fpr"])
     tex = [rf"\definecolor{{step{i}}}{{HTML}}{{{c.upper()}}}" for i, (_, c, _, _) in enumerate(series)]
@@ -259,7 +409,7 @@ def steps_figure(rows, budgeted):
 
 
 def scoreboard(R):
-    """Wins / ties / losses of AFB-NSLA against the eight baselines (Holm-corrected, 0.05)."""
+    """Wins / ties / losses of the tally forest against the ten baselines (Holm-corrected, 0.05)."""
     md = ["| Dataset | Metric | Better | Not significant | Worse | Best baseline | Ours |", "|:--|:--|--:|--:|--:|:--|--:|"]
     for d, rows in R.items():
         for k, n, s in METRICS[:3]:
@@ -270,7 +420,41 @@ def scoreboard(R):
     return "\n".join(md)
 
 
-def macros(R, U, A, S, Q):
+def knowledge_macros(R, C, H, L):
+    """Numbers on self-knowledge, hidden attacks, resistance and the long stream."""
+    vals, ratio, keys = {}, {}, ("believed", "true", "over", "off", "wrong", "bound", "broken")
+    for d in R:
+        for m in {**R[d], **C.get(d, {})}:
+            if m in CHECKED:
+                v = knowledge(R[d][m] if m in R[d] else C[d][m])
+                vals.update({f"kn.{d}.{m}.{k}": num(v[k].mean()) for k in keys if k in v})
+        # a flow takes 32 bits per feature, its receipt one leaf number per tree
+        shape = tuple(R[d][OURS][0]["cfg"]["shape"])
+        ratio[d] = 32 * FEATURES[d] / (shape[0] * TallyForest(len(TASK_NAMES[d]), shape=shape).bits)
+        vals[f"receipt.{d}"] = f"{ratio[d]:.0f}"
+        for i, n in enumerate((0, 10, 100, 1000)):
+            vals[f"resist.{d}.{n}"] = num(100 * np.mean([np.mean(r["resists"], 0)[i][0] for r in R[d][OURS]]))
+    vals["receipt.min"], vals["receipt.max"] = f"{min(ratio.values()):.0f}", f"{max(ratio.values()):.0f}"
+    for m in CHECKED:
+        v = [knowledge(R[d][m] if m in R[d] else C[d][m]) for d in R if m in R[d] or m in C.get(d, {})]
+        if len(v) == len(R):
+            vals.update({f"kn.all.{m}.{k}": num(np.mean([q[k].mean() for q in v])) for k in keys if k in v[0]})
+    for m, s, mode in ((m, s, q) for m in HIDDEN for s in SHARES for q in MODES) if H else ():
+        name = f"{m}:hidden{s}{mode}"
+        if all(name in H[d] for d in H):
+            for k in ("acc", "f1", "tpr", "fpr", "believed", "true", "over", *(("bound", "broken") if m == OURS or "self" in mode else ())):
+                v = hidden_rows(H, m, s, mode, k)
+                vals[f"hid.{name.replace(':hidden', '.').replace(':', '.')}.{k}"] = num(np.mean([x.mean() for x in v]))
+                vals.update({f"hid.{d}.{name.replace(':hidden', '.').replace(':', '.')}.{k}": num(x.mean()) for d, x in zip(H, v)})
+    for m, rows in L.items():
+        for k in ("acc", "f1", "tpr", "fpr"):
+            vals[f"long.{m}.{k}"] = num(col(rows, k).mean())
+        if m != "joint":
+            vals.update({f"long.{m}.{k}": num(x.mean()) for k, x in knowledge(rows).items()})
+    return vals
+
+
+def macros(R, U, A, S, Q, extra):
     r"""\\res{key} lookups for numbers quoted in the prose; an unknown key is a LaTeX error."""
     vals = {}
     for tag, src in (("", R), ("dedup.", U)):
@@ -279,7 +463,7 @@ def macros(R, U, A, S, Q):
                 for k, _, _ in METRICS:
                     vals[f"{tag}{d}.{m}.{k}"] = num(col(v, k).mean())
                     vals[f"{tag}{d}.{m}.{k}.sd"] = f"{col(v, k).std(ddof=1):.1f}"
-                vals[f"{tag}{d}.{m}.params"] = f"{v[0]['params']:,}"
+                vals[f"{tag}{d}.{m}.params"] = f"{np.mean([r['params'] for r in v]):,.0f}"
     for d in R:
         for k, _, _ in METRICS[:3]:
             T, b = paired(R[d], k, BASELINES), max(BASELINES, key=lambda m: col(R[d][m], k).mean())
@@ -297,9 +481,14 @@ def macros(R, U, A, S, Q):
             vals[f"all.{m}.{k}"], vals[f"all.{m}.{k}.rank"] = f"{V[:, i].mean():.1f}", f"{rank[i]:.1f}"
         for w in ("wins", "losses"):
             vals[f"all.{w}.{k}"] = str(sum(int(vals[f"{d}.{w}.{k}"]) for d in R))
+        vals[f"all.ties.{k}"] = str(len(BASELINES) * len(R) - int(vals[f"all.wins.{k}"]) - int(vals[f"all.losses.{k}"]))
+        for m in ("joint", *TREES):
+            if all(m in R[d] for d in R):
+                vals[f"all.{m}.{k}"] = f"{np.mean([col(R[d][m], k).mean() for d in R]):.1f}"
     for d, rows in A.items():
         for v in rows or {}:
-            vals[f"abl.{d}.{v.partition(':')[2] or 'full'}"] = f"{col(rows[v], 'acc').mean():.1f}"
+            for k in ("acc", "f1"):
+                vals[f"abl.{d}.{v}.{k}"] = f"{col(rows[v], k).mean():.1f}"
     for d, rows in S.items():
         for m, v in rows.items():
             for k in ("acc", "f1", "tpr", "fpr"):
@@ -318,6 +507,7 @@ def macros(R, U, A, S, Q):
                 x = [col(R[d][m], "r1").mean() for d in R]
                 vals[f"all.{m}.r1"] = num(np.mean(x))
                 vals.update({f"{d}.{m}.r1": num(y) for d, y in zip(R, x)})
+    vals |= extra
     lines = [r"\newcommand{\res}[1]{\ifcsname res@#1\endcsname\csname res@#1\endcsname\else\errmessage{unknown result: #1}\fi}"]
     return "\n".join(lines + [rf"\expandafter\def\csname res@{k}\endcsname{{{v}}}" for k, v in vals.items()])
 
@@ -333,18 +523,34 @@ def main():
             for r in sorted(json.loads((RES / f"ssf_{d}.json").read_text()), key=lambda r: r["seed"]):
                 S.setdefault(d, {}).setdefault(f"ssf{r['labels']:g}", []).append(r)
     Q = {d: r for d in DATA if (r := load("budget", d))}
+    C = {d: r for d in DATA if (r := load("check", d))}
+    H = {d: r for d in DATA if (r := load("hidden", d))}
+    L = load("long", "iot33") or {}
     out = ["# Results summary", "", "Generated by `python code/report.py`. Percent, mean ± sample std over seeds. "
-           "Bold = best among methods that are not trained jointly.", ""]
-    out += ["## Scoreboard against the eight baselines", "", scoreboard(R), ""]
-    for name, (tex, md) in {"main": main_table(R), "significance": significance(R), "ablation": ablation(A)}.items():
+           "Bold = best among methods that see the tasks one after another.", ""]
+    out += ["## Scoreboard against the ten baselines", "", scoreboard(R), ""]
+    for name, (tex, md) in {"main": main_table(R), "significance": significance(R)}.items():
         (TAB / f"{name}.tex").write_text(tex + "\n")
         out += [f"## {name.capitalize()}", "", md, ""]
+    if any(A[d] and OURS in A[d] for d in A):
+        (TAB / "ablation.tex").write_text(ablation(A, ABL, "f1")[0] + "\n")
+        out += [f"## Ablation of the tally forest, {n}\n\n{ablation(A, ABL, k)[1]}\n" for k, n in (("f1", "macro-F1"), ("acc", "accuracy"))]
+    out += ["## Ablation of the earlier neural AFB-NSLA, accuracy", "", ablation(A, ABL_AFB)[1], ""]
     (TAB / "compact_acc.tex").write_text(compact(R, ("acc", "f1"), means=True) + "\n")
     (TAB / "compact_recall.tex").write_text(compact(R, ("tpr", "fpr")) + "\n")
     (TAB / "per_task.tex").write_text(per_task(R) + "\n")
     (TAB / "per_task_iot.tex").write_text(per_task(R, iot=True) + "\n")
-    (TAB / "numbers.tex").write_text(macros(R, U, A, S, Q) + "\n")
+    knows = all("known" in r for d in R for m in (*BASELINES, OURS) for r in R[d][m])
+    (TAB / "numbers.tex").write_text(macros(R, U, A, S, Q, knowledge_macros(R, C, H, L) if knows else {}) + "\n")
     extra = {"references": ("Boosted trees and SSF ((−)/(+): significantly worse/better than ours)", references, (R, S))}
+    if knows:
+        extra["self_knowledge"] = ("What the detectors know about their own recall on older families", self_knowledge, (R, C))
+        extra["resistance"] = ("Recall of a new family that survives n contradicting flows, certified in advance", resistance, (R,))
+    if H:
+        extra["hidden"] = ("Attacks of earlier families reappear, labelled as benign (averages over the datasets)", hidden, (H,))
+        (TAB / "beliefs.tex").write_text(belief_figure(H) + "\n")
+    if L:
+        extra["long"] = ("CICIoT2023 with 33 tasks, one attack type each", long_stream, (L,))
     if Q:
         extra["budget"] = ("Optional alarm-budget mode", budget, (Q,))
     if all("r1" in r for d in R for v in R[d].values() for r in v):
@@ -353,8 +559,8 @@ def main():
         tex, md = fn(*args)
         (TAB / f"{name}.tex").write_text(tex + "\n")
         out += [f"## {title}", "", md, ""]
-    if "iot" in Q and "steps" in R["iot"][OURS][0]:
-        (TAB / "steps.tex").write_text(steps_figure(R["iot"], Q["iot"]) + "\n")
+    if "iot" in R and all("steps" in R["iot"][m][0] for m in (OURS, "irf", "derpp")):
+        (TAB / "steps.tex").write_text(steps_figure(R["iot"]) + "\n")
     if U:
         out += ["## Main table with duplicate test rows removed", "", main_table(U)[1], ""]
     (RES / "SUMMARY.md").write_text("\n".join(out))

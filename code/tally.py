@@ -4,13 +4,17 @@ Every attack family gets its own small forest, which is grown once and never res
 keeps two tallies, the mass of that family and the mass of benign traffic. Later benign flows are
 dropped through all older forests, counted and discarded. Benign traffic is the common reference of
 all families, so the odds of the families add up to the odds of "any attack".
+
+The leaves never change, so a leaf number is a permanent address. Every family keeps the addresses of
+a few withheld attack flows, its receipts. They tell at any later time how much of the family is still
+detected, although the flows themselves are gone.
 """
 
 import numpy as np
 from scipy.special import gammaln
 from sklearn.tree import DecisionTreeClassifier
 
-from learners import SILENT, Buffer, class_weights, withheld_groups
+from learners import SILENT, Buffer, class_weights, recall_bound, withheld_groups
 
 TRUST = np.array([0.3, 1, 3, 10, 30, 100, 300, 1e3, 3e3, 1e4, 1e5])
 
@@ -90,19 +94,28 @@ class TallyForest(Tallies):
     in for it: None decides from the data, 0 uses the stored flows only. Without stored flows the
     current traffic is all there is. For the ablation, ``later=False`` stops counting once a forest is
     grown and ``pool='max'`` replaces the sum of the odds.
+
+    ``receipts``: a tenth of the attack patterns of every family, at most this many, is neither used for
+    growing nor counted. Only the leaves of one flow per pattern are kept, for ``audit``.
     """
 
     def __init__(self, n_tasks, seed=0, shape=(6, 0.5), calib=None, pos_cap=5.0, values=8000, memory=200,
-                 kappa=None, pool="sum", later=True):
+                 kappa=None, pool="sum", later=True, receipts=100):
         self.trees, self.features = shape
-        self.leaves = leaves_for(values // n_tasks, self.trees)
+        values, self.receipts, self.receipt = values // n_tasks, receipts, []
+        self.bits = int(np.ceil(np.log2(leaves_for(values, self.trees))))
+        self.leaves = leaves_for(values - self._receipt_size(receipts), self.trees)
         self.calib, self.pos_cap, self.memory, self.kappa, self.pool, self.later = calib, pos_cap, memory, kappa, pool, later
         self.rng = np.random.default_rng([seed, 53])
         self.family = []  # one (forest, attack tallies, benign tallies) per attack family
         self.buf, self.seen = None, 0  # uniform sample of all earlier benign flows, and their number
 
+    def _receipt_size(self, n):
+        """A receipt is one leaf number per tree; given in numbers of 32 bits."""
+        return int(np.ceil(n * self.trees * self.bits / 32))
+
     def param_count(self):
-        return sum(f.size() for f, _, _ in self.family)
+        return sum(f.size() for f, _, _ in self.family) + sum(self._receipt_size(len(r[0])) for r in self.receipt)
 
     def _tally(self, B):
         for f, _, b in self.family:
@@ -114,10 +127,16 @@ class TallyForest(Tallies):
 
     def fit_task(self, X, y):
         A, B = X[y == 1], X[y == 0]
-        if self.buf is None:
-            self.buf = B[:0]
+        if not len(B):
+            raise ValueError("every task needs benign traffic")
+        if not len(A):  # no new attack: there is only traffic to count
+            self._tally(B)
+            self._store(B)
+            return
+        gone, R = withheld_groups(self.rng, A, 0.1, self.receipts, 0)
+        A = A[~gone]
         out, C = withheld_groups(self.rng, B)
-        T, S, old, N = B[~out], self.buf, self.family, self.seen
+        T, S, old, N = B[~out], B[:0] if self.buf is None else self.buf, self.family, self.seen
         n, m = len(T), len(S)
 
         def share(current, stored):
@@ -138,6 +157,7 @@ class TallyForest(Tallies):
             u, v = share(b, s)
             b = [c + N * (u * c + v * q) for c, q in zip(b, s)]
         self.family.append((f, f.count(A, up), b))
+        self.receipt.append(f.leaves(R))
         self.cal = self.raw(C)
         if self.later:
             self._tally(B[out])
@@ -145,16 +165,36 @@ class TallyForest(Tallies):
 
     def _store(self, B):
         """Keep a uniform sample of all benign flows seen so far."""
+        self.buf = B[:0] if self.buf is None else self.buf
         n, m = len(B), min(self.memory, self.seen + len(B))
         k = min(n, max(m - len(self.buf), self.rng.binomial(m, n / (n + self.seen))))
         old = self.buf[self.rng.choice(len(self.buf), m - k, False)] if m > k else self.buf[:0]
         self.buf = np.concatenate([old, B[self.rng.choice(n, k, False)]])
         self.seen += n
 
+    @staticmethod
+    def _odds(leaves, at, bt, extra=0):
+        """Log-odds of one family against benign traffic in the given leaves, averaged over the trees."""
+        return np.mean([np.log((a[i] + 0.05) / (b[i] + 1 + extra)) for i, a, b in zip(leaves, at, bt)], axis=0)
+
     def family_scores(self, X):
         """Log-odds of every attack family against benign traffic: which family raises an alarm?"""
-        return np.stack([np.mean([np.log((a[i] + 0.05) / (b[i] + 1)) for i, a, b in zip(f.leaves(X), at, bt)], axis=0)
-                         for f, at, bt in self.family], axis=1)
+        return np.stack([self._odds(f.leaves(X), at, bt) for f, at, bt in self.family], axis=1)
+
+    def audit(self, extra=0, level=0.95):
+        """How much of every family is still detected, told from its receipts and the tallies alone.
+
+        Returns for every family the share of receipts that its own forest flags, a lower confidence
+        bound on the recall for new patterns of the family, and the number of receipts. Other families
+        only add evidence, so the recall of the whole detector is at least as high.
+        ``extra``: the same after any further learning that counts at most that many benign-labelled
+        flows, whatever they are and whatever else is learned, if the threshold does not rise.
+        """
+        out = []
+        for (_, at, bt), r in zip(self.family, self.receipt):
+            n, k = len(r[0]), int((self._odds(r, at, bt, extra) > self.offset()).sum())
+            out.append((k / n if n else 0.0, recall_bound(k, n, level), n))
+        return out
 
     def raw(self, X):
         z = self.family_scores(X)

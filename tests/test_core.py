@@ -1,5 +1,6 @@
 """Invariants the paper relies on. Synthetic data only; run with `pytest tests`."""
 
+import copy
 import sys
 from pathlib import Path
 
@@ -192,7 +193,7 @@ def test_split_keeps_near_duplicates_together():
     assert not np.array_equal(u, nids_data._side(nids_data._near_key(X), 1, 1).reshape(-1, 3))
 
 
-DATASETS = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78, "iot": 57}
+DATASETS = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78, "iot": 57, "iot33": 57}
 
 
 @pytest.mark.parametrize("data", DATASETS)
@@ -210,6 +211,22 @@ def test_streams_have_no_leakage(data):
         (X, _, _, tr), (Xte, _, te) = nids_data._split_tasks(data, 0, rng, 20_000)
         keys = nids_data._near_key(X)
         assert not np.isin(keys[np.concatenate(te)], keys[np.concatenate(tr)]).any()
+
+
+def test_long_stream_has_one_attack_type_per_task_in_an_order_that_depends_on_the_seed():
+    try:
+        (_, f, g, tr), _ = nids_data._split_tasks("iot33", 0, np.random.default_rng(0), 120_000)
+        _, f0, _ = nids_data._cached("iot", nids_data._raw_iot)
+    except FileNotFoundError:
+        pytest.skip("iot not downloaded")
+    names = [np.unique(g[r][f[r] >= 0]) for r in tr]
+    assert all(len(n) == 1 for n in names) and len(np.unique(np.concatenate(names))) == 33
+    for r in tr:  # benign flows come from the period of the type's category, and no row is used twice
+        a, b = r[f[r] >= 0], r[f[r] < 0]
+        assert len(b) and set(-1 - f0[b]) == {f0[a[0]]}
+    assert len(np.unique(np.concatenate(tr))) == sum(map(len, tr))
+    other = nids_data._split_tasks("iot33", 1, np.random.default_rng(1), 120_000)[0]
+    assert [n[0] for n in names] != [np.unique(other[2][r][other[1][r] >= 0])[0] for r in other[3]]
 
 
 def test_tuning_never_reads_the_official_test_files(monkeypatch):
@@ -359,7 +376,7 @@ def test_a_budget_too_small_to_certify_silences_the_model_with_finite_scores(tas
         assert np.isfinite(m.score(tasks[0][0])).all() and (m.score(tasks[0][0]) <= 0).all()
 
 
-@pytest.mark.parametrize("T", [2, 4, 7, 12])
+@pytest.mark.parametrize("T", [2, 4, 7, 12, 33])
 def test_forests_respect_the_storage_limits(T):
     for method in ("tally", "irf"):
         for cfg in ({**c, "calib": None} for c in configs(method)[::10]):
@@ -410,3 +427,174 @@ def test_tally_ablations_change_one_part_each():
     cfg = configs("tally")[0]
     for name, v in benchmark.tally_ablations(cfg).items():
         assert sum(v.get(k) != cfg.get(k) for k in {*v, *cfg}) == 1, name
+
+
+def test_batches_keep_every_job_once_and_one_stream_per_tree_batch():
+    jobs = [(d, m, c, s, "tune") for d in ("nsl", "iot") for m in ("tally", "hgb", "er") for c in configs(m)[:12] for s in range(3)]
+    for workers in (1, 4, 7, 20):
+        batches = benchmark.make_batches(jobs, workers)
+        flat = [benchmark.json.dumps(j) for b in batches for j in b]
+        assert sorted(flat) == sorted(benchmark.json.dumps(j) for j in jobs)
+        for b in batches:
+            if b[0][1] != "er":
+                assert len({(j[0], j[3], j[4]) for j in b}) == 1
+        fits = [{(j[0], j[1], j[3], benchmark.without_calib(j[2])) for j in b if j[1] != "er"} for b in batches]
+        assert sum(map(len, fits)) == len(set().union(*fits))  # no fit is split over two batches
+
+
+# ---- receipts: what the detector knows about its own recall ----
+
+
+def withheld_attacks(monkeypatch):
+    """Collects the attack flows that the tally forest withholds, one list entry per family."""
+    import tally
+
+    kept, original = [], tally.withheld_groups
+
+    def spy(rng, B, frac=0.2, cap=5000, least=1):
+        out, reps = original(rng, B, frac, cap, least)
+        if least == 0:
+            kept.append((B[out], reps))
+        return out, reps
+
+    monkeypatch.setattr(tally, "withheld_groups", spy)
+    return kept
+
+
+def test_audit_equals_scoring_the_withheld_attacks_again_at_any_later_time(tasks, monkeypatch):
+    kept, m = withheld_attacks(monkeypatch), TallyForest(4, seed=2)
+    for X, y in tasks:
+        m.fit_task(X, y)
+        for j, (share, bound, n) in enumerate(m.audit()):
+            R = kept[j][1]
+            assert n == len(R) == min(100, int(0.1 * (tasks[j][1] == 1).sum()))
+            assert share == pytest.approx((m.family_scores(R)[:, j] > 0).mean())
+            assert bound < share <= (m.score(R) > 0).mean() + 1e-12
+
+
+def test_withheld_attacks_are_neither_used_for_growing_nor_counted(tasks, monkeypatch):
+    kept, m = withheld_attacks(monkeypatch), TallyForest(4, seed=2, pos_cap=1.0)
+    X, y = tasks[0]
+    m.fit_task(X, y)
+    assert all(a.sum() == (y == 1).sum() - len(kept[0][0]) for a in m.family[0][1])
+    assert TallyForest(4, seed=2, receipts=0).receipt == []
+
+
+def test_audit_bound_covers_the_true_recall_as_often_as_promised():
+    hits, runs = 0, 120
+    for seed in range(runs):
+        rng = np.random.default_rng([seed, 5])
+
+        def draw(n, attack):
+            return (rng.normal(size=(n, 4)) + (1.2 if attack else 0.0)).astype(np.float32)
+
+        m = TallyForest(2, seed=seed, shape=(3, 0.5))
+        for _ in range(2):
+            m.fit_task(np.vstack([draw(400, True), draw(400, False)]), np.repeat([1, 0], 400))
+        share, bound, n = m.audit()[0]
+        hits += bound <= (m.family_scores(draw(4000, True))[:, 0] > 0).mean()
+    assert hits / runs >= 0.90  # nominal 95 %; fewer than 90 % of 120 runs has a probability of about 1 %
+
+
+@pytest.mark.parametrize("n", [5, 50])
+def test_resistance_holds_against_worst_case_flows(tasks, monkeypatch, n):
+    kept, rng = withheld_attacks(monkeypatch), np.random.default_rng(0)
+    m = TallyForest(4, seed=2)
+    m.fit_task(*tasks[0])
+    old, R = tasks[0][0][tasks[0][1] == 1], kept[0][1]
+    promised = m.audit(extra=n)[0][0]
+    assert promised <= m.audit()[0][0]
+    new = tasks[1][0][tasks[1][1] == 1]
+    for bad in (np.repeat(R[:1], n, 0), R[rng.integers(len(R), size=n)], old[rng.integers(len(old), size=n)]):
+        k = copy.deepcopy(m)
+        k.fit_task(np.vstack([new, bad]), np.repeat([1, 0], [len(new), n]))  # every benign-labelled flow is an old attack
+        assert k.audit()[0][0] >= promised
+        assert (k.score(R) > 0).mean() >= promised
+
+
+def test_tasks_with_one_benign_pattern_or_without_a_new_attack(tasks):
+    X, y = tasks[0]
+    a, b = X[y == 1], X[y == 0]
+    m = TallyForest(4, seed=2)
+    m.fit_task(b[:50], np.zeros(50, int))  # benign traffic before any attack is known
+    m.fit_task(X, y)
+    before = [t.sum() for t in m.family[0][2]]
+    m.fit_task(np.vstack([tasks[1][0][tasks[1][1] == 1], np.repeat(b[:1], 30, 0)]), np.repeat([1, 0], [(tasks[1][1] == 1).sum(), 30]))
+    m.fit_task(b[:70], np.zeros(70, int))  # no new attack: the traffic is only counted
+    assert len(m.family) == 2 and m.seen == 50 + len(b) + 30 + 70
+    assert [t.sum() for t in m.family[0][2]] == pytest.approx([v + 100 for v in before])
+    assert np.isfinite(m.score(X)).all()
+    with pytest.raises(ValueError):
+        m.fit_task(a, np.ones(len(a), int))
+
+
+def test_old_attacks_reappear_only_from_the_set_aside_flows_and_as_benign(tasks):
+    given = [{"train": t, "test": t} for t in tasks]
+    new, pools = benchmark.set_aside(given, seed=0)
+    for a, b, P in zip(given, new, pools):
+        (X, y), (Z, w) = a["train"], b["train"]
+        assert len(P) == int(0.3 * (y == 1).sum()) and len(Z) == len(X) - len(P) and (w == 0).sum() == (y == 0).sum()
+        assert not {r.tobytes() for r in P} & {r.tobytes() for r in Z}
+    X, y = new[2]["train"]
+    Z, w = benchmark.reappear(np.random.default_rng(0), X, y, pools[:2], 0.05)
+    n = int(0.05 * (y == 0).sum() / 2)
+    assert (w == 1).sum() == (y == 1).sum() and (w == 0).sum() == (y == 0).sum() + 2 * n
+    extra = {r.tobytes() for r in Z[w == 0]} - {r.tobytes() for r in X[y == 0]}
+    assert len(extra) == 2 * n and extra <= {r.tobytes() for P in pools[:2] for r in P}
+
+
+def test_every_detector_judges_itself_only_with_what_it_has_stored(tasks):
+    for method in ("er", "irf", "lwf", "tally"):
+        m = build(method, D, 0, configs(method)[0])
+        m.epochs = 2
+        for t in tasks[:2]:
+            m.fit_task(*t)
+        b = benchmark.beliefs(m, [0.7, 0.8])
+        if method == "tally":
+            assert b == [(p, lo) for p, lo, _ in m.audit()]
+        elif method == "lwf":
+            assert b == [(0.7, None), (0.8, None)]
+        else:
+            assert b == [((m.score(X[y == 1]) > 0).mean(), None) for X, y, _ in m.buf.slots]
+
+
+def test_self_checking_control_never_trains_on_its_check_flows(tasks):
+    m, seen = build("derpp", D, 0, {**configs("derpp")[0], "self_check": True}), []
+    fit = m.m.fit_task
+    m.m.fit_task = lambda X, y: (seen.append(X), fit(X, y))
+    m.m.epochs = 1
+    for X, y in tasks:
+        m.fit_task(X, y)
+    assert [len(k) for k in m.kept] == [min(25, int(0.1 * (y == 1).sum())) for _, y in tasks]
+    for K, X in zip(m.kept, seen):
+        assert not {r.tobytes() for r in K} & {r.tobytes() for r in X}
+    assert len(m.m.buf) <= 100
+    for K, (share, bound, n) in zip(m.kept, m.audit()):  # the same report as ours, from the flows themselves
+        k = int((m.score(K) > 0).sum())
+        assert n == len(K) and share == k / n and bound == learners.recall_bound(k, n)
+    assert benchmark.beliefs(m, []) == [(p, lo) for p, lo, _ in m.audit()]
+
+
+def test_recall_bound_is_the_exact_binomial_limit():
+    from scipy.stats import binom
+
+    assert learners.recall_bound(0, 20) == 0.0
+    assert learners.recall_bound(20, 20) == pytest.approx(0.05 ** (1 / 20))
+    p = learners.recall_bound(17, 20)
+    assert binom.sf(16, 20, p) == pytest.approx(0.05)  # at the bound, 17 or more hits have a probability of 5 %
+
+
+def test_hidden_attacks_are_planned_alike_for_all_methods():
+    best = {m: configs(m)[-1] for m in METHODS}
+    plan = benchmark.hidden_plan(best)
+    for m in (*benchmark.REPLAY, "irf", "afb", "tally"):
+        for h in ("0", "0.05", "0.2"):
+            plain, filtered = plan[f"{m}:hidden{h}"], plan[f"{m}:hidden{h}:filter"]
+            assert plain == {**best[m], "calib": None, "hidden": float(h)} and filtered == {**plain, "filter": True}
+            assert (f"{m}:hidden{h}:self_check" in plan) == (m in benchmark.REPLAY)
+    assert len(plan) == 45
+
+
+def test_pattern_recall_counts_every_group_once():
+    X = np.repeat(np.eye(3, dtype=np.float32), [10, 1, 1], axis=0)
+    assert benchmark.pattern_recall(np.repeat([True, False, False], [10, 1, 1]), X) == pytest.approx(1 / 3)

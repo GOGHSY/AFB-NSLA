@@ -121,3 +121,53 @@ no model has been tested on CICIoT2023. This round replaces it and keeps its dat
   The official NSL-KDD test set contains many new attack types, so its result cannot be predicted from validation.
 - **Frozen files (SHA-256):** tally.py 2bf01df90c60d565, benchmark.py b3c9188bbd5a29d5, learners.py 1a3ab6845b5448f1, nids_data.py 23e6adb1784b7638,
   compare_ssf.py 3961dd4c9b66f523. 24 stored round-3 runs were repeated with these files and were identical. Everything is reported whatever it shows.
+
+## Round 6 (plan fixed 2026-12-24 20:18, before any model was tested on CICIoT2023)
+**Purpose.** Give the tally forest a property that no other method here has: it knows how much of every older attack family it still detects.
+The test of round 5 was never run either, so no model has been tested on CICIoT2023. This plan replaces that of round 5.
+
+- **Why:** on validation the tally forest led on average, but the incremental forest came within a point of macro-F1. A small lead is not a contribution
+  by itself. We looked for something that the baselines cannot do, on validation data only.
+- **Problem studied: silent forgetting.** After an update nobody can check what a detector has lost, because the old attack flows are gone or have been
+  trained on. We define it as the part by which the recall that a detector reports about itself for an older family exceeds its true recall on test flows.
+  Replay methods test themselves on their stored attack flows of that family. Methods that store none repeat their last measurement, made right
+  after learning the family.
+- **Change to the model:** a tenth of the attack patterns (groups of near-identical flows) of each family, at most 100, is neither used for growing nor
+  counted. Only the leaf numbers of one flow per pattern are stored, its receipts, within the same 8,000 numbers. Because leaves never change, `audit()` can
+  tell at any later time which share of the receipts is still flagged, with a 95 % lower confidence bound (Clopper-Pearson), and which share would survive
+  n contradicting flows, whatever is learned later. Everything else is as in round 5. The tally forest was tuned again with the same 40 configurations.
+- **Tried and dropped, on validation:** e-values from the leaf counts (valid, but recall 9 to 47 %); replaying benign flows reweighted to the old tallies (no gain);
+  storing no benign flows (macro-F1 down by 11 points on CSE-CIC-IDS2018); counting only flows that a tree has not seen (no gain); a gate that sets
+  suspicious benign flows aside (no gain); a promise to keep a fixed recall per family (always kept, but with 90 % false alarms on CICIoT2023).
+- **Primary comparison (unchanged):** accuracy and macro-F1 of the tally forest against ten methods with the same limits, seeds 20-29, paired t-tests, Holm
+  correction over the ten comparisons per dataset and metric.
+- **Second question:** overstatement on the unmodified streams, over all older families after every task, against the same ten methods with the same tests. Beliefs from
+  single flows are compared with recall per flow, beliefs from patterns with recall per pattern. On validation the choice of unit favours the baselines.
+  Control: ER, DER++ and Replay+EWC that keep half of their 200 flows for checking themselves and never train on them.
+- **Hidden attacks:** 30 % of the attack patterns of every family are set aside. In later tasks they reappear labelled as benign, in total 0, 5 or 20 % of the benign flows. ER, DER++,
+  Replay+EWC, the incremental forest, AFB-NSLA and the tally forest run with and without the usual filter (benign-labelled flows that already raise an alarm are not
+  learned), the first three also with the self-check. No method uses a threshold rule here, because such rules would learn from the wrong labels too.
+- **Long stream:** CICIoT2023 with its 33 attack types as 33 tasks in random order, with the settings tuned on seven tasks.
+- **References, ablation, alarm budget:** as in round 5, plus the tally forest without receipts.
+- **What is and is not untouched:** as in round 5. CICIoT2023 test rows have never been used. The official test sets of NSL-KDD and UNSW-NB15 contain attack types
+  and proportions that differ from training. The confidence bound does not cover that, so it may fail there. On the other four datasets it should hold.
+- **Expectations from validation, noted before the test.** Primary metrics from tuning (8 seeds), the rest from 900 runs on validation rows (3 seeds):
+  - Accuracy / macro-F1 averaged over the six datasets: tally forest 95.9 / 92.7, incremental forest 95.0 / 90.6, Replay+EWC 94.4 / 89.1, DER++ 94.1 / 88.8.
+    We do **not** expect to win everywhere: the incremental forest was ahead in macro-F1 on CICIoT2023 (78.6 against 77.3) and CSE-CIC-IDS2018 (96.7 against
+    95.3), Replay+EWC and ER on NSL-KDD (94.6 against 94.1). TON_IoT depends on one burst of near-identical benign flows.
+  - Overstatement on average: tally forest 0.3 points, Replay+EWC 3.3, incremental forest 4.1, DER++ 4.5, ER 6.1, LwF 8.0, GPM and fine-tuning above 20. The frozen detector
+    and AFB-NSLA hardly change old decisions and overstate by 2.4 and 2.5. On single datasets some methods tie with ours. The gap is largest on CICIoT2023 (8 to 17
+    points for all ten).
+  - The 95 % bound never exceeded the true recall (153 cases). It is loose where families overlap: on CICIoT2023 the audit reports 50 %, the bound is 43 %, the truth 65 %.
+  - Checking themselves on half of their memory lowers the overstatement of ER, DER++ and Replay+EWC to 1.7 to 1.9 points and costs them 0.4 to 1.2 points of macro-F1. If the test
+    confirms this, we will recommend it as a remedy for replay methods.
+  - Hidden attacks: at 20 %, without the filter, macro-F1 is 88.4 for the tally forest, 87.4 for DER++, 83.8 for Replay+EWC, 77.4 for ER and 73.6 for the incremental forest. With the
+    filter it is 91.8 for the tally forest and 87 to 88 for the others, which then keep 1 to 2 points more recall on older families than ours. We therefore expect an advantage
+    in self-knowledge and do not claim one in robustness.
+  - On the official test sets of NSL-KDD and UNSW-NB15 every detector, ours included, will report too much, because these sets contain new attack types.
+- **Changed after these validation runs, before the test:** the filter is applied to all methods, not only to the baselines; the self-checking control also runs with hidden attacks and
+  gets the same confidence bound as ours.
+- **Checks:** 84 randomly chosen tuning runs of all methods were repeated with the files below and were identical; 72 tests pass; a dry run of all 79 kinds of jobs on
+  validation rows had no failure.
+- **Frozen files (SHA-256):** tally.py 30f35476b116fdcf, benchmark.py a460571c87b95585, learners.py 6218ae640105f60b, nids_data.py ba40c3ff8cd5eb92, compare_ssf.py 3961dd4c9b66f523.
+  Everything is reported whatever it shows.
