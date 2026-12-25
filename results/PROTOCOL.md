@@ -273,3 +273,16 @@ its audit was safe but not sharp, and only one test set had been untouched.
   - So the case for the new model is that it does not need the number of families and that its reports are closer to the truth, not that it detects more.
 - **Checks:** 20 randomly chosen stored test runs were repeated with the changed data code and were identical. All 93 tests pass. A rehearsal of all 705 kinds of planned jobs on validation rows had no failure.
 - **Frozen files (SHA-256):** shared.py 3d500bdf33296914, tally.py 30f35476b116fdcf, benchmark.py 143708019895bfa6, learners.py 6218ae640105f60b, nids_data.py 64e22d51a713dbc2. Everything is reported whatever it shows.
+
+### Addition to round 7: ECBRS (written 2026-12-25 18:13, before this method was tuned or tested)
+- **Why.** Our comparison lacked a published method that was made for intrusion detection and learns from labels, and the paper did not cite the most relevant one: ECBRS (Amalapuram, Channappayya and Tamma,
+  NeurIPS 2023), a replay memory for strong class imbalance. **This was decided after the test results of the new model and the ten baselines on NSL-KDD, UNSW-NB15, CICIoMT2024 and GeNIS had been seen.** No result
+  made us look for it. It is added whatever it shows.
+- **What.** `code/compare_ecbrs.py` implements the memory policy from the paper and the authors' code. We did not run their code, so agreement with it is checked by reading and by tests of the behaviour
+  that the paper describes (`tests/test_ecbrs.py`), not by comparing outputs. Network, optimiser, 200 stored flows, class weights and threshold rules are those of the other networks. The authors use larger
+  networks and 1,333 to 13,334 stored flows. The memory is updated after each task, as for the other replay methods, and its classes are benign traffic and the attack families. PAPA, their second
+  contribution, saves training time and is not used.
+- **Tuning.** 40 configurations (minimum share of the most frequent class 0.1, 0.3, 0.5, 0.7; the common threshold rules and class weights), all on the eight tuning seeds, with the common criterion.
+- **Test.** Seeds 20-29 on all eight datasets, and both long streams without and with the chosen threshold rule. Paired t-tests against the new model, reported separately, so that the planned comparison with ten baselines and
+  its correction stay as they were.
+- **Frozen file (SHA-256):** compare_ecbrs.py 25b2cc7b63801176.
