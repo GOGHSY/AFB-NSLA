@@ -371,7 +371,8 @@ def resistance(R):
 
 
 def long_stream(L):
-    """Many tasks, one attack type each. The marks compare with ours (paired t-tests, Holm over the other methods)."""
+    """Many tasks, one attack type each. The marks compare with ours (paired t-tests, Holm over the other methods).
+    The Markdown table also lists the methods that chose a threshold rule on the shorter streams, run with this rule."""
     tex, md = [], ["| Stream | Method | Acc. | Macro-F1 | Recall | FPR | Believed / true recall on older types | Overstated | Absolute error |", "|:--|:--|--:|--:|--:|--:|--:|--:|--:|"]
     for d, rows in L.items():
         tex.append((r"\midrule " if tex else "") + rf"\multicolumn{{8}}{{l}}{{\textbf{{{DATA[LONG[d]]}}}, {len(TASK_NAMES[d])} tasks}}\\")
@@ -387,6 +388,11 @@ def long_stream(L):
                 c += [f"{num(v['believed'].mean())} / {num(v['true'].mean())}", num(v["over"].mean()), num(v["off"].mean())]
             tex.append((r"\midrule " if m in (FIXED, "joint") else "") + NAMES[m] + " & " + " & ".join(c) + r" \\")
             md.append(f"| {DATA[LONG[d]]} | {NAMES[m]} | " + " | ".join(x.replace("$", "").replace("^{-}", " (−)").replace("^{+}", " (+)") for x in c) + " |")
+        for m in (m for m in rows if m.endswith(":rule")):
+            c = [num(col(rows[m], k).mean()) for k in ("acc", "f1", "tpr", "fpr")]
+            v = None if m.startswith("joint") else knowledge(rows[m])
+            c += ["--"] * 3 if v is None else [f"{num(v['believed'].mean())} / {num(v['true'].mean())}", num(v["over"].mean()), num(v["off"].mean())]
+            md.append(f"| {DATA[LONG[d]]} | {NAMES[m.split(':')[0]]}, with its threshold rule | " + " | ".join(c) + " |")
     return "\n".join(tex), "\n".join(md)
 
 
@@ -440,9 +446,10 @@ def knowledge_macros(R, C, H, L):
                 vals[f"hid.{name.replace(':hidden', '.').replace(':', '.')}.{k}"] = num(np.mean([x.mean() for x in v]))
                 vals.update({f"hid.{d}.{name.replace(':hidden', '.').replace(':', '.')}.{k}": num(x.mean()) for d, x in zip(H, v)})
     for d, m, rows in ((d, m, v) for d in L for m, v in L[d].items()):
+        m = m.replace(":", ".")
         for k in ("acc", "f1", "tpr", "fpr"):
             vals[f"long.{d}.{m}.{k}"] = num(col(rows, k).mean())
-        if m != "joint":
+        if not m.startswith("joint"):
             vals.update({f"long.{d}.{m}.{k}": num(x.mean()) for k, x in knowledge(rows).items()})
     return vals
 

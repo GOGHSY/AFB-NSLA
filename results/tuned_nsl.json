@@ -13,7 +13,7 @@
   "pos_cap": 5.0
  },
  "ewc": {
-  "lam": 10.0,
+  "lam": 100.0,
   "calib": null,
   "pos_cap": 1.0
  },
@@ -34,12 +34,9 @@
   "pos_cap": 5.0
  },
  "gpmr": {
-  "thr": 0.97,
-  "calib": [
-   "limit",
-   0.01
-  ],
-  "pos_cap": 1.0
+  "thr": 0.9,
+  "calib": null,
+  "pos_cap": 5.0
  },
  "er": {
   "beta": 1.0,
@@ -49,7 +46,7 @@
  "derpp": {
   "ab": [
    0.5,
-   0.5
+   1.0
   ],
   "calib": null,
   "pos_cap": 1.0
@@ -62,15 +59,48 @@
  "afb": {
   "core": null,
   "limit": null,
+  "pos_cap": 1.0
+ },
+ "irf": {
+  "shape": [
+   6,
+   0.25
+  ],
+  "calib": null,
   "pos_cap": 5.0
+ },
+ "tally": {
+  "shape": [
+   3,
+   0.5
+  ],
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 1.0
+ },
+ "shared": {
+  "shape": [
+   3,
+   0.5
+  ],
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 1.0
  },
  "hgb": {
   "tree": [
-   0.2,
+   0.05,
    31
   ],
-  "calib": null,
-  "pos_cap": 1.0
+  "calib": [
+   "set",
+   0.01
+  ],
+  "pos_cap": 5.0
  },
  "hgb_joint": {
   "tree": [
@@ -82,24 +112,8 @@
  },
  "hgb_spec": {
   "tree": [
-   0.1,
+   0.2,
    31
-  ],
-  "calib": null,
-  "pos_cap": 5.0
- },
- "tally": {
-  "shape": [
-   3,
-   0.5
-  ],
-  "calib": null,
-  "pos_cap": 1.0
- },
- "irf": {
-  "shape": [
-   6,
-   0.25
   ],
   "calib": null,
   "pos_cap": 5.0

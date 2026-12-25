@@ -220,3 +220,56 @@ The test of round 5 was never run either, so no model has been tested on CICIoT2
   79.6/60.8 with 1 % labels and from 78.0/62.7 to 75.4/57.3 with 10 %, so in the second case the better tuning score did not carry over to the test. All other results are identical.
   Ours stays significantly better on five and on four datasets, SSF on none. SSF labels many of the stored flows itself: at the end, 11 to 78 % (1 % labels) and 3 to 42 % (10 %) of the
   attacks from later tasks in its memory carry the label benign.
+
+## Round 7 (plan fixed 2026-12-25 17:51, before the new model was tested on any dataset and before any model was tested on CICIoMT2024 or GeNIS)
+**Purpose.** Remove three weaknesses that round 6 showed: the model had to know the number of tasks in advance and ran out of memory with 33 families,
+its audit was safe but not sharp, and only one test set had been untouched.
+
+- **Shared memory (`code/shared.py`).** All families draw on the same 8,000 numbers. A new forest is grown with up to half of them. Then the least informative splits
+  of all forests are removed until everything fits. Merging two leaves adds their tallies, so this needs no old data and gives exactly the tallies that the coarser tree would have had. The number
+  of tasks is never used. The model of round 6 (`tally`, equal shares of 8,000 / T) becomes a control. It and the incremental forest still know T.
+- **Sharper audit.** A receipt also stores its leaves in the one earlier forest with the strongest evidence. Receipts take at most a fifth of the memory, and every family keeps
+  the same number of them. The 95 % bound uses the stored leaves only, so it stays valid. The reported recall is now an estimate for the whole detector: the leaves of a receipt bound
+  its features, and this box is sent through the forests of the other families, where a leaf is drawn in proportion to the traffic (50 draws).
+- **Developed on validation rows only** (tuning streams, one to four of the seeds 2000 to 2003 per comparison), on five of the six older datasets and the stream with 33 tasks. Tried and dropped: two other pruning criteria (balanced, attack mass; level or worse),
+  growing with the whole budget (level, slower), smoothing towards parent nodes (-0.6 to -1.2 points of macro-F1), counting later attack families in older forests (-0.4 to -2.2), 12 or 24 trees
+  per family (-1.5 to -4.5), storing the leaves of three earlier forests (too few receipts fit), and boxes with other weights (they overstate by up to 48 points).
+- **New datasets, untouched:**
+  - *CICIoMT2024*: CICFlowMeter flows, five tasks (MQTT, DoS, DDoS, spoofing, reconnaissance) in the order of capture, and a long stream with its 18 attack types as 18 tasks. At most 10,000 flows per type.
+  - *GeNIS* (2025): Argus flows of at most ten seconds, four tasks (brute force, slow DoS, packet floods, HTTP flood) in the order of capture. At most 10,000 flows per type.
+  - Addresses, ports, times, TTLs, sequence numbers and counts over neighbouring flows are not used as features in either. Benign flows are divided in time order.
+  - Before this plan we looked at their schema, row counts, capture times and duplicates only, and tuned all methods on their training parts.
+  - *Edge-IIoTset was considered and rejected* before any model was run on it. Without identifiers its 133,499 attack rows have only 451 distinct patterns (to two digits), and 74 % of them
+    share a pattern with benign rows.
+- **No shortlist in tuning, for all methods.** Until round 6 every configuration ran on one seed and the best eight then ran on all eight. On validation rows of TON_IoT this gave the new model a poor
+  setting (macro-F1 88.7). We blamed the single seed and shortlisted on three seeds instead, for all methods and datasets. That did not help: the new model again got 88.7 on TON_IoT, against 98.8 for the
+  model of round 6, and 91.5 against 93.2 on average over the eight datasets. A good setting (97.4 over three seeds) had missed the shortlist narrowly, because strict alarm limits move macro-F1 by 13 to 15 points
+  between seeds, for both models. Now all 40 configurations of every method run on all eight seeds. The ranking criterion is unchanged. We looked into the rule because our own model did badly, but we saw validation
+  data only, and the new rule treats all methods alike and leaves nothing to choose. Baselines whose choice changes are tested again with the new choice.
+- **Primary comparison:** accuracy and macro-F1 of the shared-memory tally forest against the same ten baselines, on eight datasets, seeds 20-29, paired t-tests, Holm correction over the ten comparisons per dataset and metric.
+  The fixed-share version is compared separately, uncorrected.
+- **Second question:** overstatement and absolute error of the reported recall, and coverage of the 95 % bound, on the same streams.
+- **Third question:** the two long streams (33 and 18 tasks), with the settings of their datasets but **without a threshold rule for any method**, against ER, DER++, Replay+EWC, the incremental forest,
+  AFB-NSLA and the fixed-share version. Holm correction over the six. Every method that chose a rule on the shorter stream is also run with this rule, and both results are reported.
+  *Changed after validation runs (seeds 3000-3002, then 3000-3004 with equal settings) and before any test:* with the rule chosen on five tasks (at most 1 % false alarms) macro-F1 on the 18-task stream was 54.0 for the new model and 74.4 for the
+  fixed shares, and 26.0 on one seed. With equal settings the rule costs all three tree models 24 to 32 points there, and without it the new model and the fixed shares are level (89.9 and 90.1, 90.5 and 90.8). So the rule does not transfer to longer streams. The experiment
+  with hidden attacks already runs without rules. In round 6 the 33-task stream was run with the chosen rules; those results stay in the record.
+- **Also repeated with the new model:** hidden attacks, ablation, alarm budget, boosted trees. SSF is not run on the two new datasets.
+- **What is and is not untouched:** CICIoMT2024 and GeNIS are. The test sets of the other six datasets were used in earlier rounds. Nothing about the new model was chosen from them, but its goals were: we knew from round 6
+  that the audit was loose and that 33 tasks were too many.
+- **Expectations from validation, noted before the test:**
+  - **Detection on the eight streams with four to seven tasks: no gain over the fixed-share version.** Tuning seeds: accuracy 96.2 and 96.2, macro-F1 92.3 (new) and 92.0 (fixed shares), incremental forest 91.4,
+    AFB-NSLA 91.4, Replay+EWC 90.9, DER++ 90.7, ER 90.4. On three new validation seeds: 92.4 (new), 92.9 (fixed shares), 91.1 (DER++), 90.1 (incremental forest). We expect wins on CIC-IDS2017, ties on most of the
+    others, and a macro-F1 below that of the fixed shares on CSE-CIC-IDS2018 (88.2 against 96.6), where two settings were nearly tied in tuning and the chosen one favours new attack types.
+  - NSL-KDD: we expect to lose again and the audit to fail again. Nothing in this round addresses new attack types.
+  - GeNIS is easy: all good methods are above 99.7. It cannot separate them.
+  - **Audit, eight streams, three new validation seeds:** absolute error 2.3 points (fixed shares 3.8, DER++ 3.4, incremental forest 4.3), but more overstatement than before: 1.1 points (fixed shares 0.1, DER++ 3.0,
+    incremental forest 4.0). The bound was never above the truth.
+  - **Long streams without a rule, five new validation seeds, macro-F1:** 33 tasks 77.1 (new), 75.7 (DER++), 74.6 (ER), 73.4 (fixed shares), 72.4 (incremental forest); 18 tasks 89.8 (new), 89.2 (fixed shares), 88.2 (DER++),
+    87.4 (incremental forest), 86.8 (ER). The lead over DER++ is not significant on either, that over the fixed shares only on the first (p = 0.02, uncorrected). The five points of macro-F1 that we saw during
+    development with 33 tasks (seeds 2000-2003) did not hold on seeds 3000-3002, where both versions were level (74.7 and 75.0).
+  - Audit on the long streams: the absolute error stays large with 33 tasks (19.0 points; fixed shares 20.1, incremental forest 14.1, Replay+EWC 13.4). With 18 tasks it is 4.9 (fixed shares 9.3, Replay+EWC 5.3, AFB-NSLA 2.8), with an
+    overstatement of 4.6 points (fixed shares 0.1). The bound is above the truth in 0.9 and 2.8 % of the cases, where 5 % are allowed.
+  - So the case for the new model is that it does not need the number of families and that its reports are closer to the truth, not that it detects more.
+- **Checks:** 20 randomly chosen stored test runs were repeated with the changed data code and were identical. All 93 tests pass. A rehearsal of all 705 kinds of planned jobs on validation rows had no failure.
+- **Frozen files (SHA-256):** shared.py 3d500bdf33296914, tally.py 30f35476b116fdcf, benchmark.py 143708019895bfa6, learners.py 6218ae640105f60b, nids_data.py 64e22d51a713dbc2. Everything is reported whatever it shows.

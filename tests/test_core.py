@@ -605,6 +605,14 @@ def test_hidden_attacks_are_planned_alike_for_all_methods():
     assert len(plan) == 45
 
 
+def test_long_streams_use_no_threshold_rule_and_also_report_the_chosen_one():
+    best = {m: configs(m)[0] for m in METHODS} | {"shared": {**configs("shared")[0], "calib": ("set", 0.01)}}
+    plan = benchmark.long_plan(best)
+    assert all(c["calib"] is None for m, c in plan.items() if ":" not in m)
+    assert plan["shared"] == {**best["shared"], "calib": None} and plan["shared:rule"] == best["shared"]
+    assert {m for m in plan if ":" in m} == {f"{m}:rule" for m in plan if ":" not in m and best[m].get("calib")}
+
+
 def test_pattern_recall_counts_every_group_once():
     X = np.repeat(np.eye(3, dtype=np.float32), [10, 1, 1], axis=0)
     assert benchmark.pattern_recall(np.repeat([True, False, False], [10, 1, 1]), X) == pytest.approx(1 / 3)

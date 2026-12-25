@@ -1,14 +1,14 @@
 {
  "frozen": {
-  "lr": 0.01,
+  "lr": 0.001,
   "calib": [
-   "limit",
+   "set",
    0.01
   ],
   "pos_cap": 1.0
  },
  "ft": {
-  "lr": 0.001,
+  "lr": 0.005,
   "calib": [
    "set",
    0.03
@@ -18,7 +18,7 @@
  "ewc": {
   "lam": 10.0,
   "calib": null,
-  "pos_cap": 1.0
+  "pos_cap": 5.0
  },
  "lwf": {
   "lam": 5.0,
@@ -26,33 +26,33 @@
   "pos_cap": 5.0
  },
  "gpm": {
-  "thr": 0.97,
+  "thr": 0.99,
   "calib": null,
-  "pos_cap": 1.0
+  "pos_cap": 5.0
  },
  "gpmr": {
-  "thr": 0.9,
-  "calib": [
-   "set",
-   0.03
-  ],
+  "thr": 0.99,
+  "calib": null,
   "pos_cap": 5.0
  },
  "er": {
   "beta": 0.5,
-  "calib": null,
+  "calib": [
+   "set",
+   0.03
+  ],
   "pos_cap": 1.0
  },
  "derpp": {
   "ab": [
-   0.5,
-   1.0
+   0.1,
+   0.5
   ],
   "calib": [
    "set",
-   0.01
+   0.03
   ],
-  "pos_cap": 5.0
+  "pos_cap": 1.0
  },
  "joint": {
   "lr": 0.01,
@@ -70,10 +70,31 @@
   "limit": 0.03,
   "pos_cap": 1.0,
   "fusion": "min",
-  "calib": [
-   "set",
-   0.03
-  ]
+  "calib": null
+ },
+ "irf": {
+  "shape": [
+   3,
+   0.5
+  ],
+  "calib": null,
+  "pos_cap": 5.0
+ },
+ "tally": {
+  "shape": [
+   6,
+   0.5
+  ],
+  "calib": null,
+  "pos_cap": 1.0
+ },
+ "shared": {
+  "shape": [
+   6,
+   0.5
+  ],
+  "calib": null,
+  "pos_cap": 1.0
  },
  "hgb": {
   "tree": [
@@ -89,7 +110,7 @@
    31
   ],
   "calib": null,
-  "pos_cap": 1.0
+  "pos_cap": 5.0
  },
  "hgb_spec": {
   "tree": [
@@ -100,22 +121,6 @@
    "set",
    0.01
   ],
-  "pos_cap": 5.0
- },
- "tally": {
-  "shape": [
-   6,
-   0.5
-  ],
-  "calib": null,
-  "pos_cap": 1.0
- },
- "irf": {
-  "shape": [
-   3,
-   0.5
-  ],
-  "calib": null,
   "pos_cap": 5.0
  }
 }

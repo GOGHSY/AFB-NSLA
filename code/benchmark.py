@@ -411,6 +411,14 @@ def hidden_plan(best):
     return plan
 
 
+def long_plan(best):
+    """Many tasks. The settings come from the streams with four to seven tasks, and a threshold rule chosen there can
+    silence a detector here, whatever the method. The main comparison therefore uses no rule for anyone. Methods
+    that chose a rule are also run with it (``:rule``)."""
+    ms = (*REPLAY, "irf", "afb", *OURS, "joint")
+    return {m: {**best[m], "calib": None} for m in ms} | {f"{m}:rule": best[m] for m in ms if best[m].get("calib")}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stage", choices=["tune", "final", "ablate", "budget", "hidden", "check", "long"])
@@ -450,7 +458,7 @@ def main():
         if a.stage == "check":  # replay methods that keep half of their stored flows for checking themselves
             plan = {f"{m}:self_check": {**best[m], "self_check": True} for m in REPLAY}
         if a.stage == "long":
-            plan = {m: best[m] for m in (*REPLAY, "irf", "afb", *OURS, "joint")}
+            plan = long_plan(best)
         kind = "dedup" if a.dedup else "test"
         dest = RESULTS / f"{a.stage}_{data}{'_dedup' if a.dedup else ''}.json"
         old = json.loads(dest.read_text()) if dest.exists() else []
