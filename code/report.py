@@ -522,14 +522,14 @@ def macros(R, U, A, S, Q, extra):
         x = [r["memory"] for rows in S.values() for v in rows.values() for r in v]
         vals |= {"ssf.memory.min": f"{min(x):,}", "ssf.memory.max": f"{max(x):,}"}
     for m in ("ssf0.01", "ssf0.1"):
-        if all(m in S.get(d, {}) for d in R):
+        if S and all(m in S[d] for d in S):  # over the datasets on which SSF was run
             for k in ("acc", "f1"):
-                T = [paired({OURS: R[d][OURS], **S[d]}, k, list(S[d]))[m] for d in R]
-                vals[f"all.{m}.{k}"] = num(np.mean([col(S[d][m], k).mean() for d in R]))
+                T = [paired({OURS: R[d][OURS], **S[d]}, k, list(S[d]))[m] for d in S]
+                vals[f"all.{m}.{k}"] = num(np.mean([col(S[d][m], k).mean() for d in S]))
                 vals[f"all.{m}.{k}.behind"] = str(sum(p < 0.05 and x > 0 for x, p in T))
                 vals[f"all.{m}.{k}.ahead"] = str(sum(p < 0.05 and x < 0 for x, p in T))
-            if all(f"{d}.{m}.wrong" in vals for d in R):
-                x = [int(vals[f"{d}.{m}.wrong"]) for d in R]
+            if all(f"{d}.{m}.wrong" in vals for d in S):
+                x = [int(vals[f"{d}.{m}.wrong"]) for d in S]
                 vals |= {f"all.{m}.wrong.min": str(min(x)), f"all.{m}.wrong.max": str(max(x))}
     for d, rows in Q.items():
         for m, v in rows.items():

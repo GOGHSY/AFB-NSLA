@@ -43,7 +43,6 @@ REPLAY = ("er", "derpp", "ewc")  # the strongest networks that store flows
 CONTRADICTIONS = (0, 10, 100, 1000)  # flows for which the resistance of a new family is certified
 SEEDS = range(20, 30)  # reporting seeds
 TUNING_SEEDS = range(1000, 1008)
-FIRST_SEEDS = TUNING_SEEDS[:3]  # every configuration runs on these; one seed alone gave unlucky shortlists
 CALIB = [None, ("set", 0.01), ("set", 0.03), ("limit", 0.01), ("limit", 0.03)]
 SHARED = dict(calib=CALIB, pos_cap=[1.0, 5.0])
 LRS = [1e-3, 2e-3, 5e-3, 1e-2]
@@ -369,29 +368,20 @@ def select_afb(rows):
     return cored if gain.mean() > se else plain
 
 
-def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
-    """Two rounds: every configuration on three seeds, then the best ``keep`` per method on all seeds.
+def tune(data, workers, old=(), methods=(*METHODS, *TREES)):
+    """Every configuration of every method on every tuning seed. There is no shortlist: scores differ so much
+    between seeds that a shortlist made from few of them dropped good configurations.
 
     ``old`` holds rows of an earlier, interrupted or smaller run; matching jobs are not repeated.
     """
-    rows = list(old)
-
-    def add(jobs):
-        done = {(key(r["method"], r["cfg"]), r["seed"]) for r in rows}
-        rows.extend(run_all([j for j in jobs if (key(j[1], j[2]), j[3]) not in done], workers))
-
-    add([(data, m, c, s, "tune") for m in methods for c in configs(m) for s in FIRST_SEEDS])
-    early = [r for r in rows if r["seed"] in FIRST_SEEDS]
-    short = {m: ranked(early, m, configs(m))[:keep] for m in methods}
-    # AFB-NSLA has two model types; the ablation needs the best of each on all seeds.
-    for has_core in (False, True) if "afb" in methods else ():
-        c = ranked(early, "afb", [c for c in AFB_GRID if bool(c["core"]) == has_core])[0]
-        short["afb"] += [c] if c not in short["afb"] else []
-    add([(data, m, c, s, "tune") for m in methods for c in short[m] for s in TUNING_SEEDS])
+    done = {(key(r["method"], r["cfg"]), r["seed"]) for r in old}
+    jobs = [(data, m, c, s, "tune") for m in methods for c in configs(m) for s in TUNING_SEEDS]
+    rows = [*old, *run_all([j for j in jobs if (key(j[1], j[2]), j[3]) not in done], workers)]
     best = {}
     for m in methods:
-        best[m] = select_afb(rows) if m == "afb" else ranked(rows, m, short[m])[0]
+        best[m] = select_afb(rows) if m == "afb" else ranked(rows, m, configs(m))[0]
         sel = [r for r in rows if key(r["method"], r["cfg"]) == key(m, best[m])]
+        assert len(sel) == len(TUNING_SEEDS), (m, len(sel))
         print(f"{data:5s} {m:7s} n={len(sel)} val " + " ".join(f"{k}={100*np.mean([r[k] for r in sel]):6.2f}" for k in ("select", "f1", "acc", "tpr", "fpr", "shift")), best[m], flush=True)
     return best, rows
 
