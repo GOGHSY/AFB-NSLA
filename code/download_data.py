@@ -1,7 +1,7 @@
-"""Fetch the six public datasets into data/ (or $AFB_NSLA_DATA_DIR) and verify SHA-256.
+"""Fetch the eight public datasets into data/ (or $AFB_NSLA_DATA_DIR) and verify SHA-256.
 
     python code/download_data.py            # everything, about 3.2 GB
-    python code/download_data.py nsl unsw   # a small subset (names: nsl unsw cic ton cic18 iot)
+    python code/download_data.py nsl unsw   # a small subset (names: nsl unsw cic ton cic18 iot iomt genis)
 
 The files come from public mirrors; the checksums pin the exact bytes used in the paper.
 """
@@ -10,6 +10,7 @@ import hashlib
 import os
 import sys
 import urllib.request
+import zipfile
 from pathlib import Path
 
 GH = "https://raw.githubusercontent.com"
@@ -59,6 +60,43 @@ IOT_SHA = {
 }
 
 
+# CICIoMT2024 as CICFlowMeter flows, extracted from the original captures by a third party; pinned to one revision.
+# The files of the floods have up to 3 GB, so SLICES pieces of 1 MB are taken at even distances from each attack type.
+IOMT = f"{HF}/somnath0100/CICIoMT2024Small/resolve/de8fee5b7550b0a2db95659a0a7fb2b75aaab73f/CSVS"
+SLICES = 12
+IOMT_PARTS = {  # attack type: number of files (0: one file without a number)
+    "ARP_Spoofing": 0, "Benign": 0, "MQTT-DDoS-Connect_Flood": 0, "MQTT-DDoS-Publish_Flood": 0, "MQTT-DoS-Connect_Flood": 0,
+    "MQTT-DoS-Publish_Flood": 0, "MQTT-Malformed_Data": 0, "Recon-OS_Scan": 0, "Recon-Ping_Sweep": 0, "Recon-Port_Scan": 0, "Recon-VulScan": 0,
+    "TCP_IP-DDoS-ICMP": 8, "TCP_IP-DDoS-SYN": 4, "TCP_IP-DDoS-TCP": 4, "TCP_IP-DDoS-UDP": 8,
+    "TCP_IP-DoS-ICMP": 4, "TCP_IP-DoS-SYN": 4, "TCP_IP-DoS-TCP": 4, "TCP_IP-DoS-UDP": 4,
+}
+# GeNIS comes as one archive (Zenodo 14919237); the flows of at most ten seconds are unpacked from it.
+IOMT_SHA = {
+    "ARP_Spoofing": "aeed0f9c0ffbc13884eb2898197c7395bd0e24a6a01bcf16e8138cec68f8a738",
+    "Benign": "8cd3033dc71be8f398dcf263b67394c57d3d457ca0a79bfa21bf0c83b17d8892",
+    "MQTT-DDoS-Connect_Flood": "1ffcd943370643139270fcad1549f911cd094fb6f2fbba6fc631dda84b4e8888",
+    "MQTT-DDoS-Publish_Flood": "a85a8a57aad0f18c5f7261083c56ffefed989a2a67a755a5cc270e3ff7d7599f",
+    "MQTT-DoS-Connect_Flood": "9d3e6d3bd15a8949a177eefde6a4abd3d898797896db475611286f817f49a2c6",
+    "MQTT-DoS-Publish_Flood": "21c0bcf02528ef9b5294edd37ceb0cfec95fa1a694e293748021d8408da11962",
+    "MQTT-Malformed_Data": "e6f79630fda596e319aa7ad71a6083dc203f587ad4ae8c1b5f4daf0814edcada",
+    "Recon-OS_Scan": "391182422923f87f281d53745696cef71ac1ff03b2222b978b56c0e3860ad1fe",
+    "Recon-Ping_Sweep": "c7e07a6b204f830e8871331ebc670341e70f99a44241b13108dc0f1080954215",
+    "Recon-Port_Scan": "3bfbc9ed4d153aeaee825e9d9222ae89e8318e3c5111e209437645e09b7a6b2a",
+    "Recon-VulScan": "5844291fc68a9cc2321683bc560bf0b4dc4c9645564b123bfb51597be9fa5eba",
+    "TCP_IP-DDoS-ICMP": "672fe3f08ae6abe6cfe111c79ff8179f0dd0fe4500b54fbb1fb5ac14ac083396",
+    "TCP_IP-DDoS-SYN": "bccabfd6ca6d8dbdbb8046db7792b7161435a46b02ecc9a721dc1888a610b7cf",
+    "TCP_IP-DDoS-TCP": "af708a70f1ff04d2b751fcec412373dfc99370589445bd3775e9a85da7eff210",
+    "TCP_IP-DDoS-UDP": "ad98526e84b6d35d3f29e19c9c09c28f75243497033bb4f6897b71fbf8796816",
+    "TCP_IP-DoS-ICMP": "26151a12093639904af1f559667fe6b7d74ed41beef0d763dd4731677289aa2f",
+    "TCP_IP-DoS-SYN": "13b68c4fb2795587e24cf94a7c7450468782089b112e913fe6b0df6c232d3910",
+    "TCP_IP-DoS-TCP": "6e8fe576a609383b4d84799738e7fd8471bfca9646c7ca4330d12cdaae383406",
+    "TCP_IP-DoS-UDP": "5ac98802c51433e1d96d9b0d11a58adb15b42085ddc437ffb5d2f13cbb0af620",
+}
+GENIS = "https://zenodo.org/api/records/14919237/files/2-flows.zip/content"
+GENIS_PARTS = [f"attack-{a}" for a in ("bruteforce-ftp", "bruteforce-smb", "bruteforce-ssh", "dos-hulk", "dos-icmp", "dos-pushack",
+                                       "dos-slowloris", "dos-udp")] + [f"benign-{b}-activity" for b in ("admin", "background", "user")]
+
+
 def iot_file(name):
     if name.startswith("BenignTraffic"):
         return f"Benign_Final__{name}.parquet"
@@ -96,7 +134,34 @@ FILES = {
         )
     ],
     "iot": [(f"ciciot2023/{iot_file(n)}", f"{IOT}/{iot_file(n)}", h) for n, h in IOT_SHA.items()],
+    "iomt": [(f"ciciomt2024/{n}.csv", n, h) for n, h in IOMT_SHA.items()],
+    "genis": [("genis/2-flows.zip", GENIS, "72033b5e3df6e45cda9a339985194d8232c437c243a5037a62ebeff457489b30")],
 }
+
+
+def fetch_slices(name, dest):
+    """One CSV per attack type of CICIoMT2024: whole files if they are small, otherwise even slices without cut rows."""
+    n, head, body = IOMT_PARTS[name], None, []
+    for part in [f"{name}{i}" for i in range(1, n + 1)] or [name]:
+        url = f"{IOMT}/{part}_train.pcap_Flow.csv"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-1048575"}), timeout=60) as r:
+            first, size = r.read(), int(r.headers["Content-Range"].split("/")[1])
+        k = -(-SLICES // max(1, n))
+        if name == "Benign" or size <= k << 20:
+            with urllib.request.urlopen(url, timeout=300) as r:
+                chunks = [r.read() + b"\n"]
+        else:
+            chunks = [first]
+            for i in range(1, k):
+                a = i * (size - (1 << 20)) // (k - 1) if k > 1 else 0
+                with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": f"bytes={a}-{a + (1 << 20) - 1}"}), timeout=60) as r:
+                    chunks.append(r.read())
+        for i, c in enumerate(chunks):
+            rows = c.replace(b"\r", b"").split(b"\n")
+            if i == 0:
+                head = head or rows[0]
+            body += [x for x in rows[1:-1] if x]  # the first line is the header or cut, the last one cut or empty
+    dest.write_bytes(b"\n".join([head, *body]) + b"\n")
 
 
 def sha256(path):
@@ -116,11 +181,18 @@ def main(names):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 print("downloading", rel, flush=True)
                 tmp = path.with_suffix(".part")
-                urllib.request.urlretrieve(url, tmp)
+                if name == "iomt":
+                    fetch_slices(url, tmp)
+                else:
+                    urllib.request.urlretrieve(url, tmp)
                 os.replace(tmp, path)
             if sha256(path) != digest:
                 sys.exit(f"checksum mismatch: {path}")
             print("ok", rel, flush=True)
+            if name == "genis":
+                with zipfile.ZipFile(path) as z:
+                    for part in GENIS_PARTS:
+                        (path.parent / f"{part}.csv").write_bytes(z.read(f"2-flows/flows-10-sec/{part}.csv"))
 
 
 if __name__ == "__main__":

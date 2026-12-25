@@ -9,7 +9,7 @@ import time
 import benchmark as B  # sets BLAS to one thread before importing numpy
 import numpy as np
 
-METHODS = ("ewc", "derpp", "afb", "irf", "tally")
+METHODS = ("ewc", "derpp", "afb", "irf", "tally", "shared")
 
 
 def main():

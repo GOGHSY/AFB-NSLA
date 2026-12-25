@@ -38,7 +38,7 @@ def types_of(seed):
     for t, (a, b) in zip(tasks, rows):
         assert ((f[a] >= 0) == t["train"][1]).all() and ((fte[b] >= 0) == t["test"][1]).all()
     ltr, lte = labels("KDDTrain+"), labels("KDDTest+")
-    model, out = B.build("tally", d, seed, tuned("nsl")["tally"], len(tasks)), []
+    model, out = B.build("shared", d, seed, tuned("nsl")["shared"], len(tasks)), []
     for t, task in enumerate(tasks):
         model.fit_task(*task["train"])
         audit = model.audit()

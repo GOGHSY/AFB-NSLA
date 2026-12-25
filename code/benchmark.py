@@ -30,11 +30,12 @@ from sklearn.metrics import average_precision_score, roc_curve
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from learners import (AFBNSLA, BoostedTrees, GroupCalibrated, PublishedAFBNSLA, SelfChecked, SingleHead, SlicePath,
                       withheld_groups)
-from nids_data import _row_hash, load_stream, load_tuning_stream
+from nids_data import LONG, _row_hash, load_stream, load_tuning_stream
+from shared import SharedTallyForest
 from tally import IncrementalForest, TallyForest
 
 RESULTS = Path(__file__).resolve().parent.parent / "results"
-DATASETS = ["nsl", "unsw", "cic", "ton", "cic18", "iot"]
+DATASETS = ["nsl", "unsw", "cic", "ton", "cic18", "iot", "iomt", "genis"]
 MAX_PARAMS = 8000
 BUDGETS = (0.01, 0.05, 0.10)  # false-alarm budgets of the optional alarm-budget mode
 HIDDEN = (0.0, 0.05, 0.20)  # attacks of earlier families among the benign-labelled flows, relative to the benign flows
@@ -42,6 +43,7 @@ REPLAY = ("er", "derpp", "ewc")  # the strongest networks that store flows
 CONTRADICTIONS = (0, 10, 100, 1000)  # flows for which the resistance of a new family is certified
 SEEDS = range(20, 30)  # reporting seeds
 TUNING_SEEDS = range(1000, 1008)
+FIRST_SEEDS = TUNING_SEEDS[:3]  # every configuration runs on these; one seed alone gave unlucky shortlists
 CALIB = [None, ("set", 0.01), ("set", 0.03), ("limit", 0.01), ("limit", 0.03)]
 SHARED = dict(calib=CALIB, pos_cap=[1.0, 5.0])
 LRS = [1e-3, 2e-3, 5e-3, 1e-2]
@@ -65,9 +67,10 @@ AFB_GRID = [dict(core=None, limit=e, pos_cap=c) for e in (None, 0.01, 0.03, 0.05
     for k in CORES for f in ("mean", "min") for c in (1.0, 5.0) for q in (None, ("set", 0.03))
 ]
 # Forests whose leaves count: ours, and the closest earlier idea. ``shape``: trees per task, share of features per split.
-FORESTS = {"tally": TallyForest, "irf": IncrementalForest}
+FORESTS = {"shared": SharedTallyForest, "tally": TallyForest, "irf": IncrementalForest}
+OURS = ("shared", "tally")
 FOREST_GRID = dict(shape=[(3, 0.25), (3, 0.5), (6, 0.25), (6, 0.5)], **SHARED)
-METHODS = [*GRIDS, "afb", "irf", "tally"]
+METHODS = [*GRIDS, "afb", "irf", "tally", "shared"]
 # Boosted trees: refitted with 200 stored flows, fitted on all data, or one frozen ensemble per task.
 TREES = {"hgb": "replay", "hgb_joint": "joint", "hgb_spec": "spec"}
 TREE_GRID = dict(tree=[(0.1, 15), (0.1, 31), (0.05, 31), (0.2, 31)], **SHARED)
@@ -82,8 +85,8 @@ def configs(method):
     return [dict(zip(grid, v)) for v in itertools.product(*grid.values())]
 
 
-def tally_ablations(cfg):
-    """Variants of the tuned tally forest, each without one part."""
+def forest_ablations(cfg):
+    """Variants of the tuned tally forest with shared memory, each without one part."""
     return {"no_later": {**cfg, "later": False}, "no_memory": {**cfg, "memory": 0}, "stored_only": {**cfg, "kappa": 0.0},
             "max_pool": {**cfg, "pool": "max"}, "one_tree": {**cfg, "shape": (1, cfg["shape"][1])},
             "no_receipts": {**cfg, "receipts": 0}}
@@ -249,7 +252,7 @@ def run(job):
     else:
         model = build(method, d, seed, cfg, T)
     acc, rec, fpr = (np.full((T, T), np.nan) for _ in range(3))
-    first, known, resists = [], [], []
+    first, known, resists, stored = [], [], [], []
     if method in JOINT and not shared:
         model.fit_task(*(np.concatenate([t["train"][i] for t in tasks]) for i in (0, 1)))
     for t in () if shared else range(T):
@@ -272,7 +275,9 @@ def run(job):
         if pattern:  # what the detector believes about each family, and the truth per flow and per pattern
             first.append(float((model.score(X[y == 1]) > 0).mean()))
             known += [(t, j, *b, rec[t, j], pattern[j]) for j, b in enumerate(beliefs(model, first))]
-            if method == "tally":
+            if method in OURS:
+                if method == "shared":  # the share of flagged receipts according to their stored leaves alone
+                    stored += [float((np.log(model.evidence(j)) > model.offset()).mean()) if len(model.receipt[j][0]) else None for j in range(len(model.receipt))]
                 resists.append([model.audit(n)[-1][:2] for n in CONTRADICTIONS])
     per = [evaluate(model.score(t[split][0]), t[split][1]) for t in tasks]
 
@@ -286,11 +291,14 @@ def run(job):
     if kind != "tune":
         out["r1"] = float(np.mean([recall_at(model.score(t[split][0]), t[split][1]) for t in tasks]))
         out["flow_fpr"], out["group_fpr"] = benign_alarms(model, tasks, split)
-        if method == "tally":  # share of the detected attacks for which the right family has the highest score
+        if method in OURS:  # share of the detected attacks for which the right family has the highest score
             A = [t[split][0][(t[split][1] == 1) & (model.score(t[split][0]) > 0)] for t in tasks]
             out["family"] = [float((model.family_scores(X).argmax(1) == i).mean()) if len(X) else None for i, X in enumerate(A)]
         if known:
             out["known"] = [[None if v is None else round(float(v), 4) for v in k] for k in known]
+        if stored:
+            out["stored"] = stored
+            out["receipts"] = [sum(len(w) for w, _ in model.receipt), model._receipt_size()]  # how many, and the numbers they take
         if resists:  # per family: recall that survives so many contradicting flows, and its lower bound
             out["resists"] = np.round(resists, 4).tolist()
         # after each task: mean over the tasks seen so far
@@ -362,7 +370,7 @@ def select_afb(rows):
 
 
 def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
-    """Two rounds: every configuration on one seed, then the best ``keep`` per method on all seeds.
+    """Two rounds: every configuration on three seeds, then the best ``keep`` per method on all seeds.
 
     ``old`` holds rows of an earlier, interrupted or smaller run; matching jobs are not repeated.
     """
@@ -372,13 +380,12 @@ def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
         done = {(key(r["method"], r["cfg"]), r["seed"]) for r in rows}
         rows.extend(run_all([j for j in jobs if (key(j[1], j[2]), j[3]) not in done], workers))
 
-    first = TUNING_SEEDS[0]
-    add([(data, m, c, first, "tune") for m in methods for c in configs(m)])
-    one = [r for r in rows if r["seed"] == first]
-    short = {m: ranked(one, m, configs(m))[:keep] for m in methods}
+    add([(data, m, c, s, "tune") for m in methods for c in configs(m) for s in FIRST_SEEDS])
+    early = [r for r in rows if r["seed"] in FIRST_SEEDS]
+    short = {m: ranked(early, m, configs(m))[:keep] for m in methods}
     # AFB-NSLA has two model types; the ablation needs the best of each on all seeds.
     for has_core in (False, True) if "afb" in methods else ():
-        c = ranked(one, "afb", [c for c in AFB_GRID if bool(c["core"]) == has_core])[0]
+        c = ranked(early, "afb", [c for c in AFB_GRID if bool(c["core"]) == has_core])[0]
         short["afb"] += [c] if c not in short["afb"] else []
     add([(data, m, c, s, "tune") for m in methods for c in short[m] for s in TUNING_SEEDS])
     best = {}
@@ -391,9 +398,9 @@ def tune(data, workers, old=(), keep=8, methods=(*METHODS, *TREES)):
 
 def budget_plan(best):
     """The tally forest with an alarm budget, against replay baselines given the same calibration."""
-    plan = {m: best[m] for m in ("tally", "derpp", "ewc")}
+    plan = {m: best[m] for m in ("shared", "derpp", "ewc")}
     for e in BUDGETS:
-        plan[f"tally:budget{e:g}"] = {**best["tally"], "calib": ("limit", e)}
+        plan[f"shared:budget{e:g}"] = {**best["shared"], "calib": ("limit", e)}
         plan[f"derpp:budget{e:g}"] = {**best["derpp"], "calib": None, "group_eps": e}
         plan[f"ewc:budget{e:g}"] = {**best["ewc"], "calib": None, "group_eps": e}
     return plan
@@ -404,7 +411,7 @@ def hidden_plan(best):
     because such rules would learn from the wrong labels too. All methods run with and without a filter, the
     replay networks also with half of their memory reserved for checking themselves."""
     plan = {}
-    for m in (*REPLAY, "irf", "afb", "tally"):
+    for m in (*REPLAY, "irf", "afb", "shared"):
         for h in HIDDEN:
             cfg = {**best[m], "calib": None, "hidden": h}
             plan[f"{m}:hidden{h:g}"] = cfg
@@ -418,14 +425,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stage", choices=["tune", "final", "ablate", "budget", "hidden", "check", "long"])
     ap.add_argument("--data", nargs="+", choices=DATASETS)
+    ap.add_argument("--long", nargs="+", choices=list(LONG), help="long: only these streams")
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--resume", action="store_true", help="tune: reuse rows of an existing tuning log")
+    ap.add_argument("--resume", action="store_true", help="reuse stored rows with the same settings")
     ap.add_argument("--dedup", action="store_true", help="drop test rows whose features also occur in training")
     ap.add_argument("--methods", nargs="+", choices=[*METHODS, *TREES, "afb_v1"], help="tune, final: only these methods")
     a = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
-    for data in ["iot33"] if a.stage == "long" else a.data or DATASETS:
-        path = RESULTS / f"tuned_{data.removesuffix('33')}.json"  # the long stream uses the settings of CICIoT2023
+    for data in (a.long or list(LONG)) if a.stage == "long" else a.data or DATASETS:
+        path = RESULTS / f"tuned_{LONG.get(data, data)}.json"  # the long streams use the settings of their dataset
         if a.stage == "tune":
             log = RESULTS / f"tuning_log_{data}.json"
             old = json.loads(log.read_text()) if a.resume and log.exists() else ()
@@ -441,8 +449,8 @@ def main():
             plan = {m: plan[m] for m in a.methods}
         if a.stage == "ablate":
             old = ablations(best["afb"], json.loads((RESULTS / f"tuning_log_{data}.json").read_text()))
-            plan = {m: best[m] for m in ("tally", "afb")}
-            plan |= {f"tally:{k}": v for k, v in tally_ablations(best["tally"]).items()} | {f"afb:{k}": v for k, v in old.items()}
+            plan = {m: best[m] for m in ("shared", "afb")}
+            plan |= {f"shared:{k}": v for k, v in forest_ablations(best["shared"]).items()} | {f"afb:{k}": v for k, v in old.items()}
             if a.methods:
                 plan = {m: c for m, c in plan.items() if m.split(":")[0] in a.methods}
         if a.stage == "budget":
@@ -452,15 +460,23 @@ def main():
         if a.stage == "check":  # replay methods that keep half of their stored flows for checking themselves
             plan = {f"{m}:self_check": {**best[m], "self_check": True} for m in REPLAY}
         if a.stage == "long":
-            plan = {m: best[m] for m in (*REPLAY, "irf", "afb", "tally", "joint")}
+            plan = {m: best[m] for m in (*REPLAY, "irf", "afb", *OURS, "joint")}
         kind = "dedup" if a.dedup else "test"
-        rows = run_all([(data, m.split(":")[0], c, s, kind) for m, c in plan.items() for s in SEEDS], a.workers)
+        dest = RESULTS / f"{a.stage}_{data}{'_dedup' if a.dedup else ''}.json"
+        old = json.loads(dest.read_text()) if dest.exists() else []
+        jobs = [(data, m.split(":")[0], c, s, kind) for m, c in plan.items() for s in SEEDS]
+        rows = []
+        if a.resume:  # results are deterministic, so rows with the same settings need not be computed again
+            wanted = {(key(j[1], j[2]), j[3]) for j in jobs}
+            rows = [r for r in old if (key(r["method"], r["cfg"]), r["seed"]) in wanted]
+            done = {(key(r["method"], r["cfg"]), r["seed"]) for r in rows}
+            jobs = [j for j in jobs if (key(j[1], j[2]), j[3]) not in done]
+        rows += run_all(jobs, a.workers)
         names = {key(m.split(":")[0], c): m for m, c in reversed(plan.items())}
         for r in rows:
             r["variant"] = names[key(r["method"], r["cfg"])]
-        dest = RESULTS / f"{a.stage}_{data}{'_dedup' if a.dedup else ''}.json"
-        if a.methods and dest.exists():
-            rows += [r for r in json.loads(dest.read_text()) if r["variant"] not in plan]
+        if a.methods:
+            rows += [r for r in old if r["variant"] not in plan]
         dest.write_text(json.dumps(rows))
         for m in plan:
             sel = [r for r in rows if key(r["method"], r["cfg"]) == key(m.split(":")[0], plan[m])]

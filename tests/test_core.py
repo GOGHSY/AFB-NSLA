@@ -193,7 +193,7 @@ def test_split_keeps_near_duplicates_together():
     assert not np.array_equal(u, nids_data._side(nids_data._near_key(X), 1, 1).reshape(-1, 3))
 
 
-DATASETS = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78, "iot": 57, "iot33": 57}
+DATASETS = {"nsl": 52, "unsw": 39, "cic": 78, "ton": 36, "cic18": 78, "iot": 57, "iot33": 57, "iomt": 79, "iomt18": 79, "genis": 65}
 
 
 @pytest.mark.parametrize("data", DATASETS)
@@ -213,19 +213,21 @@ def test_streams_have_no_leakage(data):
         assert not np.isin(keys[np.concatenate(te)], keys[np.concatenate(tr)]).any()
 
 
-def test_long_stream_has_one_attack_type_per_task_in_an_order_that_depends_on_the_seed():
+@pytest.mark.parametrize("long", nids_data.LONG)
+def test_long_stream_has_one_attack_type_per_task_in_an_order_that_depends_on_the_seed(long):
+    data, T = nids_data.LONG[long], len(nids_data.TASK_NAMES[long])
     try:
-        (_, f, g, tr), _ = nids_data._split_tasks("iot33", 0, np.random.default_rng(0), 120_000)
-        _, f0, _ = nids_data._cached("iot", nids_data._raw_iot)
+        (_, f, g, tr), _ = nids_data._split_tasks(long, 0, np.random.default_rng(0), 120_000)
+        _, f0, _ = nids_data._cached(data, nids_data.RAW[data])
     except FileNotFoundError:
-        pytest.skip("iot not downloaded")
+        pytest.skip(f"{data} not downloaded")
     names = [np.unique(g[r][f[r] >= 0]) for r in tr]
-    assert all(len(n) == 1 for n in names) and len(np.unique(np.concatenate(names))) == 33
+    assert all(len(n) == 1 for n in names) and len(np.unique(np.concatenate(names))) == T
     for r in tr:  # benign flows come from the period of the type's category, and no row is used twice
         a, b = r[f[r] >= 0], r[f[r] < 0]
         assert len(b) and set(-1 - f0[b]) == {f0[a[0]]}
     assert len(np.unique(np.concatenate(tr))) == sum(map(len, tr))
-    other = nids_data._split_tasks("iot33", 1, np.random.default_rng(1), 120_000)[0]
+    other = nids_data._split_tasks(long, 1, np.random.default_rng(1), 120_000)[0]
     assert [n[0] for n in names] != [np.unique(other[2][r][other[1][r] >= 0])[0] for r in other[3]]
 
 
@@ -378,7 +380,7 @@ def test_a_budget_too_small_to_certify_silences_the_model_with_finite_scores(tas
 
 @pytest.mark.parametrize("T", [2, 4, 7, 12, 33])
 def test_forests_respect_the_storage_limits(T):
-    for method in ("tally", "irf"):
+    for method in ("shared", "tally", "irf"):
         for cfg in ({**c, "calib": None} for c in configs(method)[::10]):
             m = build(method, D, 0, cfg, n_tasks=T)
             for t in make_tasks(T=min(T, 9), n=3000, seed=3):
@@ -415,7 +417,7 @@ def test_benign_mass_of_every_forest_equals_the_traffic_seen(tasks):
         assert m.seen == n and len(m.buf) == 200
 
 
-@pytest.mark.parametrize("method", ["tally", "irf"])
+@pytest.mark.parametrize("method", ["shared", "tally", "irf"])
 def test_threshold_rule_does_not_change_the_fit(tasks, method):
     a, b = (build(method, D, 5, {"shape": (3, 0.5), "pos_cap": 5.0, "calib": c}) for c in (None, ("set", 0.03)))
     for t in tasks:
@@ -423,9 +425,17 @@ def test_threshold_rule_does_not_change_the_fit(tasks, method):
     assert np.array_equal(a.raw(tasks[0][0]), b.raw(tasks[0][0])) and a.param_count() == b.param_count()
 
 
-def test_tally_ablations_change_one_part_each():
-    cfg = configs("tally")[0]
-    for name, v in benchmark.tally_ablations(cfg).items():
+def test_forest_ablations_change_one_part_each(tasks):
+    cfg = {**configs("shared")[0], "calib": None}
+    plain = build("shared", D, 0, cfg)
+    for t in tasks:
+        plain.fit_task(*t)
+    for name, v in benchmark.forest_ablations(cfg).items():
+        m = build("shared", D, 0, v)
+        for t in tasks:
+            m.fit_task(*t)
+        assert m.param_count() <= MAX_PARAMS and not np.allclose(m.raw(tasks[0][0]), plain.raw(tasks[0][0])), name
+        assert (name == "no_receipts") == (m.audit()[0][2] == 0) and (name == "no_memory") == (len(m.buf) == 0)
         assert sum(v.get(k) != cfg.get(k) for k in {*v, *cfg}) == 1, name
 
 
@@ -544,13 +554,13 @@ def test_old_attacks_reappear_only_from_the_set_aside_flows_and_as_benign(tasks)
 
 
 def test_every_detector_judges_itself_only_with_what_it_has_stored(tasks):
-    for method in ("er", "irf", "lwf", "tally"):
+    for method in ("er", "irf", "lwf", "tally", "shared"):
         m = build(method, D, 0, configs(method)[0])
         m.epochs = 2
         for t in tasks[:2]:
             m.fit_task(*t)
         b = benchmark.beliefs(m, [0.7, 0.8])
-        if method == "tally":
+        if method in benchmark.OURS:
             assert b == [(p, lo) for p, lo, _ in m.audit()]
         elif method == "lwf":
             assert b == [(0.7, None), (0.8, None)]
@@ -587,7 +597,7 @@ def test_recall_bound_is_the_exact_binomial_limit():
 def test_hidden_attacks_are_planned_alike_for_all_methods():
     best = {m: configs(m)[-1] for m in METHODS}
     plan = benchmark.hidden_plan(best)
-    for m in (*benchmark.REPLAY, "irf", "afb", "tally"):
+    for m in (*benchmark.REPLAY, "irf", "afb", "shared"):
         for h in ("0", "0.05", "0.2"):
             plain, filtered = plan[f"{m}:hidden{h}"], plan[f"{m}:hidden{h}:filter"]
             assert plain == {**best[m], "calib": None, "hidden": float(h)} and filtered == {**plain, "filter": True}
@@ -606,7 +616,7 @@ def test_report_measures_each_belief_in_its_own_unit_and_compares_methods_per_fl
     # task, family, belief, bound, recall per flow, recall per pattern; only the second entry is an older family
     known = [[0, 0, 1.0, 0.9, 0.95, 0.8], [1, 0, 0.7, 0.5, 0.9, 0.6], [1, 1, 1.0, 0.9, 1.0, 1.0]]
     plain = report.knowledge([dict(method="er", cfg={}, known=[[*k[:3], None, *k[4:]] for k in known])])
-    ours = report.knowledge([dict(method="tally", cfg={}, known=known)])
+    ours = report.knowledge([dict(method="shared", cfg={}, known=known)])
     check = report.knowledge([dict(method="er", cfg={"self_check": 1}, known=known)])
     assert np.allclose([plain["true"], plain["over"], plain["off"]], [[90], [0], [20]]) and "bound" not in plain
     for v in (ours, check):

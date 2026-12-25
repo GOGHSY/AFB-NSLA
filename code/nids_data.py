@@ -49,6 +49,19 @@ IOT_FAMILIES = {  # the seven attack categories of CICIoT2023, one task each
     "Spoofing": ("DNS_Spoofing", "MITM-ArpSpoofing"),
     "Mirai": ("Mirai-greeth_flood", "Mirai-greip_flood", "Mirai-udpplain"),
 }
+IOMT_FAMILIES = {  # the attack categories of CICIoMT2024, in the order in which they were captured
+    "MQTT": ("MQTT-DDoS-Connect_Flood", "MQTT-DDoS-Publish_Flood", "MQTT-DoS-Connect_Flood", "MQTT-DoS-Publish_Flood", "MQTT-Malformed_Data"),
+    "DoS": ("TCP_IP-DoS-ICMP", "TCP_IP-DoS-SYN", "TCP_IP-DoS-TCP", "TCP_IP-DoS-UDP"),
+    "DDoS": ("TCP_IP-DDoS-ICMP", "TCP_IP-DDoS-SYN", "TCP_IP-DDoS-TCP", "TCP_IP-DDoS-UDP"),
+    "Spoofing": ("ARP_Spoofing",),
+    "Recon": ("Recon-OS_Scan", "Recon-Ping_Sweep", "Recon-Port_Scan", "Recon-VulScan"),
+}
+GENIS_FAMILIES = {  # in the order in which the attacks were captured
+    "Brute force": ("bruteforce-ftp", "bruteforce-smb", "bruteforce-ssh"),
+    "Slow DoS": ("dos-slowloris",),
+    "Packet floods": ("dos-icmp", "dos-pushack", "dos-udp"),
+    "HTTP flood": ("dos-hulk",),
+}
 IOT_BENIGN = ("BenignTraffic", "BenignTraffic1", "BenignTraffic2", "BenignTraffic3")
 TASK_NAMES = {
     "nsl": ["DoS", "Probe", "R2L", "U2R"],
@@ -57,9 +70,13 @@ TASK_NAMES = {
     "ton": ["DoS+DDoS", "Scan+MITM", "Inj.+Pwd+XSS", "Backd.+Ransom"],
     "cic18": ["Brute force", "DDoS", "Web attack", "Botnet"],
     "iot": list(IOT_FAMILIES),
+    "iomt": list(IOMT_FAMILIES),
+    "genis": list(GENIS_FAMILIES),
 }
+LONG = {"iot33": "iot", "iomt18": "iomt"}  # the same data with one attack type per task
 TASK_NAMES["iot33"] = [f"type {t + 1}" for t in range(33)]
-BY_DAY = ("cic", "cic18", "iot", "iot33")  # benign rows belong to a task by capture time, as -1 - task
+TASK_NAMES["iomt18"] = [f"type {t + 1}" for t in range(18)]
+BY_DAY = ("cic", "cic18", "iot", "iot33", "iomt", "iomt18", "genis")  # benign rows belong to a task by capture time, as -1 - task
 
 
 def _row_hash(X):
@@ -220,6 +237,73 @@ def _raw_iot(pool=10_000):
     return np.vstack(Xs), np.concatenate(fs), np.concatenate(gs)
 
 
+def _raw_iomt(pool=10_000):
+    """CICIoMT2024 as CICFlowMeter flows: at most ``pool`` flows per attack type; all benign flows, in time order.
+    Addresses, ports and times are not used as features."""
+    def read(name, seed=0, cap=None):
+        df = pd.read_csv(resolve_data_file(f"ciciomt2024/{name}.csv"), low_memory=False)
+        if cap and len(df) > cap:
+            df = df.iloc[np.sort(np.random.default_rng(seed).choice(len(df), cap, False))]
+        port, ts = df["Dst Port"].to_numpy(int), pd.to_datetime(df["Timestamp"], format="%d/%m/%Y %I:%M:%S %p").astype("int64").to_numpy()
+        proto = df["Protocol"].to_numpy(int)[:, None] == np.array([1, 6, 17])
+        X = df.drop(columns=["Flow ID", "Src IP", "Src Port", "Dst IP", "Dst Port", "Protocol", "Timestamp", "Label"])
+        X = X.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0).to_numpy(float)
+        return np.hstack([X, proto.astype(float)]), port, ts
+
+    Xs, fs, gs = [], [], []
+    for t, names in enumerate(IOMT_FAMILIES.values()):
+        for i, a in enumerate(names):
+            X = read(a, 100 * t + i, pool)[0]
+            Xs.append(X)
+            fs.append(np.full(len(X), t))
+            gs.append(np.full(len(X), a, dtype="U40"))
+    X, port, ts = read("Benign")
+    task = np.empty(len(X), int)
+    for t, rows in enumerate(np.array_split(np.argsort(ts, kind="stable"), len(IOMT_FAMILIES))):
+        task[rows] = t
+    Xs.append(X)
+    fs.append(-1 - task)
+    gs.append(np.where(port < 1024, port.astype(str), np.char.add("hi", (port // 4096).astype(str))).astype("U40"))
+    return np.vstack(Xs), np.concatenate(fs), np.concatenate(gs)
+
+
+def _raw_genis(pool=10_000):
+    """GeNIS, flows of at most ten seconds: at most ``pool`` flows per attack type; all benign flows, in time order.
+    Addresses, ports, times, TTLs, sequence numbers and counts over neighbouring flows are not used as features."""
+    num = ["Dur", "RunTime", "Mean", "StdDev", "Sum", "Min", "Max", "TotPkts", "SrcPkts", "DstPkts", "TotBytes", "SrcBytes", "DstBytes",
+           "TotAppByte", "SAppBytes", "DAppBytes", "PCRatio", "Load", "SrcLoad", "DstLoad", "Loss", "SrcLoss", "DstLoss", "pLoss", "Retrans",
+           "SrcRetra", "DstRetra", "pRetran", "SrcGap", "DstGap", "Rate", "SrcRate", "DstRate", "SIntPkt", "SIntPktMin", "SIntPktMax", "DIntPkt",
+           "DIntPktMin", "DIntPktMax", "SrcJitter", "DstJitter", "SrcWin", "DstWin", "TcpRtt", "SynAck", "AckDat", "sMeanPktSz", "dMeanPktSz",
+           "sMaxPktSz", "dMaxPktSz", "sMinPktSz", "dMinPktSz"]
+    states = ("CON", "INT", "REQ", "ACC", "RST", "FIN", "ECO", "ECR", "URP")
+
+    def read(name, seed=0, cap=None):
+        df = pd.read_csv(resolve_data_file(f"genis/{name}.csv"), usecols=[*num, "Proto", "State", "Dport", "StartTime"], low_memory=False)
+        if cap and len(df) > cap:
+            df = df.iloc[np.sort(np.random.default_rng(seed).choice(len(df), cap, False))]
+        hot = [df["Proto"].to_numpy(str)[:, None] == np.array(["tcp", "udp", "icmp", "arp"]), df["State"].to_numpy(str)[:, None] == np.array(states)]
+        X = df[num].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0).to_numpy(float)
+        port = pd.to_numeric(df["Dport"], errors="coerce").fillna(-1).to_numpy(int)
+        return np.hstack([X, *(h.astype(float) for h in hot)]), port, df["StartTime"].to_numpy(float)
+
+    Xs, fs, gs = [], [], []
+    for t, names in enumerate(GENIS_FAMILIES.values()):
+        for i, a in enumerate(names):
+            X = read(f"attack-{a}", 100 * t + i, pool)[0]
+            Xs.append(X)
+            fs.append(np.full(len(X), t))
+            n = np.minimum(X[:, num.index("TotPkts")], 8).astype(int).astype(str)  # some families have one type only
+            gs.append(np.char.add(a + "/", n).astype("U40"))
+    X, port, ts = (np.concatenate(p) for p in zip(*(read(f"benign-{b}-activity") for b in ("admin", "background", "user"))))
+    task = np.empty(len(X), int)
+    for t, rows in enumerate(np.array_split(np.argsort(ts, kind="stable"), len(GENIS_FAMILIES))):
+        task[rows] = t
+    Xs.append(X)
+    fs.append(-1 - task)
+    gs.append(np.where(port < 1024, port.astype(str), np.char.add("hi", (port // 4096).astype(str))).astype("U40"))
+    return np.vstack(Xs), np.concatenate(fs), np.concatenate(gs)
+
+
 def _cached(name, fn):
     root = Path(os.environ.get("AFB_NSLA_DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
     path = root / "cache" / f"{name}_v2.npz"
@@ -232,7 +316,8 @@ def _cached(name, fn):
         return [z[f"a{i}"] for i in range(len(z.files))]
 
 
-RAW = {"nsl": _raw_nsl, "unsw": _raw_unsw, "cic": _raw_cic, "cic18": _raw_cic18, "ton": _raw_ton, "iot": _raw_iot}
+RAW = {"nsl": _raw_nsl, "unsw": _raw_unsw, "cic": _raw_cic, "cic18": _raw_cic18, "ton": _raw_ton, "iot": _raw_iot,
+       "iomt": _raw_iomt, "genis": _raw_genis}
 
 
 def _subsample(rng, idx, f, cap):
@@ -246,10 +331,10 @@ def _subsample(rng, idx, f, cap):
 def _split_tasks(name, seed, rng, cap):
     """Training/test pools: ``(X, f, group, train_idx)`` and ``(X_test, f_test, test_idx)``.
 
-    'iot33' is CICIoT2023 with one task per attack type, in random order. The types of a category
-    share the benign traffic of its period evenly.
+    The streams in LONG have one task per attack type, in random order. If benign flows belong to a period,
+    the types of a category share the benign traffic of its period evenly.
     """
-    raw = name.removesuffix("33")
+    raw = LONG.get(name, name)
     data = _cached(raw, RAW[raw])
     if raw != name:
         X, f, g = data
