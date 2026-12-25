@@ -286,3 +286,28 @@ its audit was safe but not sharp, and only one test set had been untouched.
 - **Test.** Seeds 20-29 on all eight datasets, and both long streams without and with the chosen threshold rule. Paired t-tests against the new model, reported separately, so that the planned comparison with ten baselines and
   its correction stay as they were.
 - **Frozen file (SHA-256):** compare_ecbrs.py 25b2cc7b63801176.
+
+### Outcome of round 7
+All planned runs of the main comparison and the long streams finished without failures. Numbers are means over seeds 20-29.
+- **Primary comparison (80 comparisons per metric).** Accuracy: 60 better, 14 not significant, 6 worse. Macro-F1: 56 better, 18 not significant, 6 worse. All losses are on CSE-CIC-IDS2018. Averages: new model 92.6 / 88.5,
+  fixed shares 92.7 / 88.2, AFB-NSLA 91.3 / 87.2, DER++ 91.2 / 86.3, Replay+EWC 90.2 / 85.3, ER 90.2 / 85.0, incremental forest 90.4 / 84.7.
+- **Untouched datasets.** CICIoMT2024: better than all ten baselines in accuracy (95.5), level with DER++ and the incremental forest in macro-F1 (91.9 against 91.1 and 90.7). GeNIS: level with Replay+EWC, GPM+Replay, DER++ and the incremental forest; six baselines exceed 99.
+- **Against the fixed shares:** better on CIC-IDS2017 (macro-F1 +6.0) and CICIoMT2024 (+0.8), worse on CSE-CIC-IDS2018 (-4.4), no significant difference elsewhere. The two CIC-IDS differences go with different threshold rules.
+  At a false-positive rate of 1 % the two versions differ by at most half a point of recall there.
+- **Expected and confirmed:** no gain in detection over the fixed shares on average, the loss on CSE-CIC-IDS2018, the failure of the audit on NSL-KDD, GeNIS separates little.
+- **Expected and wrong:** we expected to lose on NSL-KDD. The new model has 74.4, AFB-NSLA 74.0, not significant, and the other nine are behind. The fixed shares also rose, from 63.2 in round 6 to 73.8, so this comes from tuning every
+  configuration on all seeds, not from sharing memory. The same change lowered the fixed shares on CIC-IDS2017 (99.0 to 93.1) and CSE-CIC-IDS2018 (96.8 to 91.9).
+- **Audit.** Without NSL-KDD: overstatement 0.9 points (fixed shares 0.1, AFB-NSLA 1.8, frozen 1.9, Replay+EWC 3.4), absolute error 2.4 (frozen 3.2, AFB-NSLA 3.5, Replay+EWC 3.8, fixed shares 5.9). The bound was never above the truth.
+  On NSL-KDD it was too high in every case (reported 99.6, true 76.7). On UNSW-NB15, TON_IoT and CICIoMT2024 at least one baseline reports significantly closer to the truth.
+- **Long streams without a rule.** 33 tasks, macro-F1: 74.5, level with DER++ (74.8), the incremental forest (74.1), ER (72.9) and Replay+EWC (72.5), better than AFB-NSLA (71.5) and the fixed shares (70.3).
+  18 tasks: 90.3, better than all five baselines (at most 87.2), level with the fixed shares (89.6). The absolute error of the audit is 14.6 and 5.9 points. The bound was above the truth in 0.8 and 2.9 % of the cases.
+- **Long streams with the chosen rules.** 18 tasks: new model 80.2, DER++ 84.5, fixed shares 76.7, Replay+EWC 75.8, incremental forest 68.0. 33 tasks: DER++ 75.5, ER 74.9; the new model had chosen no rule.
+- **Hidden attacks (no filter), 0 / 5 / 20 %.** Overstatement: new model 5.2 / 5.3 / 5.6, AFB-NSLA 4.8 / 6.3 / 8.2, DER++ 7.6 / 13.0 / 16.8, Replay+EWC 7.4 / 12.9 / 19.0, ER 11.1 / 22.1 / 28.7, incremental forest 8.1 / 22.6 / 34.3.
+  Nearly all of ours comes from NSL-KDD. With the filter the best methods are level in recall and macro-F1.
+- **Replay methods that keep half of their memory for checks** (without NSL-KDD): overstatement per pattern 3.0 (ER), 2.5 (DER++), 2.3 (Replay+EWC), absolute error 5.1, 4.4, 4.1. Their bound fails on NSL-KDD and UNSW-NB15.
+- **Ablation, average change in macro-F1:** no counting of later traffic -2.2, no stored flows -2.1, one tree -0.6, stand-in for older traffic -0.1, maximum instead of sum 0.0, no receipts 0.0 (but +1.2 on CICIoT2023).
+- **Alarm budget of 5 %.** It shows how much the threshold rule decides: macro-F1 96.8 instead of 87.5 on CSE-CIC-IDS2018, but 63.6 instead of 74.4 on NSL-KDD. The tuned rules stay the main result. The budget is missed on UNSW-NB15 and CICIoMT2024.
+- **ECBRS (added later).** The new model is better in both metrics on seven of eight datasets and worse on CSE-CIC-IDS2018 (87.5 against 95.8). ECBRS averages 89.8 / 84.6, about as much as ER. Long streams without a rule: 68.6 against 74.5 (33 tasks)
+  and 83.8 against 90.3 (18 tasks). With its rule it reaches 72.2 and 86.4. On the 18 tasks this is above our model with its own rule (80.2) and below our model without one.
+- **Interrupted steps.** Five ablation stages and the runs without duplicate rows ended with an error message, because a print statement expected a metric that older stored rows do not have. The ablation rows had been saved before that, and all
+  planned runs are present. The runs without duplicate rows were repeated from scratch. On NSL-KDD all 170 of them reproduced the stored results exactly.

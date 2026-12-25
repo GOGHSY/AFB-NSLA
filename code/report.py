@@ -3,7 +3,7 @@
     python code/report.py        # writes paper/tables/*.tex and results/SUMMARY.md
 
 Significance: two-sided paired t-tests over seeds, Holm-corrected over the ten baselines within
-each dataset and metric. The first version of AFB-NSLA is tested separately, without correction.
+each dataset and metric. ECBRS and the first version of AFB-NSLA are tested separately, without correction.
 """
 
 import json
@@ -345,16 +345,19 @@ def belief_figure(H):
            r"  xmin=-0.15, xmax=2.15, ymin=40, ymax=100, xtick={0,1,2}, xticklabels={0,5,20}, axis lines=left, axis line style={black!45,-},",
            r"  ymajorgrids, major grid style={black!10}, tick style={draw=none}, tick label style={font=\scriptsize},",
            r"  every axis label/.append style={font=\scriptsize}, title style={font=\scriptsize,yshift=-1.5mm},",
-           r"  legend style={draw=none,fill=none,font=\scriptsize,legend columns=2,/tikz/every even column/.append style={column sep=3mm}}]"]
+           r"  legend style={draw=none,fill=none,font=\scriptsize,legend columns=3,/tikz/every even column/.append style={column sep=3mm}}]"]
     for i, m in enumerate(ms):
         opts = [f"title={{{HIDDEN[m]}}}"] + ([r"ylabel={Recall on older families (\%)}", "legend to name=beliefs"] if i == 0 else [])
         opts += [r"xlabel={Old attacks labelled benign (\% of benign flows)}"] if i == 2 else []
         tex.append(rf"\nextgroupplot[{','.join(opts)}]")
-        for key, name, style in (("bound" if m == OURS else "believed", "what the detector reports (ours: its lower bound)", "believed,dashed,mark=square*"), ("true", "truth", "truth,mark=*")):
+        lines = [("believed", "what the detector reports", "believed,dashed,mark=square*"), ("true", "truth", "truth,mark=*")]
+        for key, name, style in [*lines, *([("bound", "", "black!55,densely dotted,mark=triangle*")] if m == OURS else [])]:
             pts = " ".join(f"({x},{hidden_average(H, m, s, '', key):.2f})" for x, s in enumerate(SHARES))
             tex.append(rf"\addplot[{style},line width=1pt,mark size=1.6pt,mark options={{solid}}] coordinates {{{pts}}};")
             if i == 0:
                 tex.append(rf"\addlegendentry{{{name}}}")
+        if i == 0:  # the bound exists for ours only, but the legend is made in the first panel
+            tex += [r"\addlegendimage{black!55,densely dotted,mark=triangle*,line width=1pt,mark size=1.6pt,mark options={solid}}", r"\addlegendentry{95\% lower bound (ours only)}"]
     return "\n".join(tex + [r"\end{groupplot}", r"\end{tikzpicture}", "", r"\pgfplotslegendfromname{beliefs}"])
 
 
@@ -394,6 +397,42 @@ def long_stream(L):
             c += ["--"] * 3 if v is None else [f"{num(v['believed'].mean())} / {num(v['true'].mean())}", num(v["over"].mean()), num(v["off"].mean())]
             md.append(f"| {DATA[LONG[d]]} | {NAMES[m.split(':')[0]]}, with its threshold rule | " + " | ".join(c) + " |")
     return "\n".join(tex), "\n".join(md)
+
+
+def added(E):
+    """ECBRS, added after the plan was fixed (code/compare_ecbrs.py): one comparison per stream, so without correction."""
+    fmt = lambda p: "<0.001" if p < 0.001 else f"{p:.3f}"
+    tex, md = [], ["| Stream | Accuracy: ECBRS / ours | Ours minus ECBRS | p | Macro-F1: ECBRS / ours | Ours minus ECBRS | p | Overstated: ECBRS / ours | Recall: ECBRS / ours | FPR: ECBRS / ours |", "|:--|" + "--:|" * 9]
+    for d, rows in E.items():
+        t, k = [], []
+        for metric in ("acc", "f1"):
+            diff, p = paired(rows, metric, ["ecbrs"])["ecbrs"]
+            both = [num(col(rows[m], metric).mean()) for m in ("ecbrs", OURS)]
+            t += [*both, f"${num(diff, '+.1f')}$", f"${fmt(p)}$"]
+            k += [" / ".join(both), num(diff, "+.1f"), fmt(p)]
+        over = [num(knowledge(rows[m])["over"].mean()) for m in ("ecbrs", OURS)]
+        name = DATA[d] if d in DATA else f"{DATA[LONG[d]]}, {len(TASK_NAMES[d])} tasks"
+        tex.append((r"\midrule " if d == next(iter(LONG)) else "") + name.replace("_", r"\_") + " & " + " & ".join(t + over) + r" \\")
+        md.append(f"| {name} | " + " | ".join(k + [" / ".join(over)] + [" / ".join(num(col(rows[m], q).mean()) for m in ("ecbrs", OURS)) for q in ("tpr", "fpr")]) + " |")
+        if "ecbrs:rule" in rows:
+            md.append(f"| {name}, ECBRS with its threshold rule | " + num(col(rows["ecbrs:rule"], "acc").mean()) + " | | | " + num(col(rows["ecbrs:rule"], "f1").mean()) + " |" + " |" * 5)
+    return "\n".join(tex), "\n".join(md)
+
+
+def added_macros(E):
+    vals, short = {}, [d for d in E if d in DATA]
+    for d, rows in E.items():
+        for m in (q for q in rows if q.startswith("ecbrs")):
+            vals |= {f"{d}.{m.replace(':', '.')}.{k}": num(col(rows[m], k).mean()) for k in ("acc", "f1", "tpr", "fpr")}
+        vals |= {f"kn.{d}.ecbrs.{k}": num(x.mean()) for k, x in knowledge(rows["ecbrs"]).items()}
+    for k in ("acc", "f1"):
+        T = [paired(E[d], k, ["ecbrs"])["ecbrs"] for d in short]
+        vals[f"all.ecbrs.{k}"] = num(np.mean([col(E[d]["ecbrs"], k).mean() for d in short]))
+        vals[f"all.ecbrs.{k}.behind"] = "zero one two three four five six seven eight".split()[sum(p < 0.05 and x > 0 for x, p in T)]
+        vals[f"all.ecbrs.{k}.ahead"] = str(sum(p < 0.05 and x < 0 for x, p in T))
+    for name, ds in (("all", short), ("rest", [d for d in short if d != "nsl"])):
+        vals |= {f"kn.{name}.ecbrs.{k}": num(np.mean([knowledge(E[d]["ecbrs"])[k].mean() for d in ds])) for k in ("believed", "true", "over", "off", "flow")}
+    return vals
 
 
 def scoreboard(R):
@@ -463,11 +502,14 @@ def side_macros():
         for k, name in (("train", "train_s"), ("score", "score_us")):
             x = [q[name] for q in v]
             vals[f"time.{m}.{k}.min"], vals[f"time.{m}.{k}.max"] = f"{min(x):.1f}", f"{max(x):.1f}"
+    x = [T[f"{d}.{OURS}"]["score_us"] / T[f"{d}.ewc"]["score_us"] for d in DATA if f"{d}.{OURS}" in T]
+    if x:
+        vals["time.ratio.min"], vals["time.ratio.max"] = f"{min(x):.0f}", f"{max(x):.0f}"
     for fam in (k for k in N if k != "types"):
         vals.update({f"nt.{fam}.{k}": num(100 * x) for k, x in N[fam].items() if k != "cases"})
     for fam, types in N.get("types", {}).items():
-        for k, (_, _, train) in types.items():
-            vals[f"nt.{k}.train"] = f"{train:,}"
+        for k, (recall, _, train) in types.items():
+            vals[f"nt.{k}.train"], vals[f"nt.{k}.recall"] = f"{train:,}", num(100 * recall)
     for k, v in M.items():  # validation data
         vals |= {f"mem.{k}.over": num(100 * v["over"]), f"mem.{k}.iot": num(100 * v["per"]["iot"])}
     for d, v in H.items():
@@ -512,10 +554,17 @@ def macros(R, U, A, S, Q, extra):
         for m in ("joint", *TREES):
             if all(m in R[d] for d in R):
                 vals[f"all.{m}.{k}"] = f"{np.mean([col(R[d][m], k).mean() for d in R]):.1f}"
+    for k in ("acc", "f1"):
+        vals[f"all.gap.{k}"] = num(abs(np.mean([(col(R[d][OURS], k) - col(R[d][FIXED], k)).mean() for d in R])))
+    if all("hgb_spec" in R[d] for d in R):
+        vals["all.hgb_spec.params.max"] = f"{max(r['params'] for d in R for r in R[d]['hgb_spec']):,}"
     for d, rows in A.items():
         for v in rows or {}:
             for k in ("acc", "f1"):
                 vals[f"abl.{d}.{v}.{k}"] = f"{col(rows[v], k).mean():.1f}"
+    for d in A:
+        if A[d] and f"{OURS}:no_receipts" in A[d]:
+            vals[f"abl.{d}.receipts.loss"] = num((col(A[d][f"{OURS}:no_receipts"], "f1") - col(A[d][OURS], "f1")).mean())
     for v in ABL:
         if all(A[d] and v in A[d] for d in A):  # points lost without a part, on average over the datasets
             vals[f"abl.all.{v}.f1.loss"] = num(np.mean([(col(A[d][OURS], "f1") - col(A[d][v], "f1")).mean() for d in A]))
@@ -564,7 +613,7 @@ def main():
     for d in R:  # the model with fixed shares was tuned and run on its own
         if A[d]:
             A[d][FIXED] = R[d][FIXED]
-    U = {d: r for d in DATA if (r := load("final", f"{d}_dedup"))}
+    U = {d: r for d in DATA if (r := load("final", f"{d}_dedup")) and OURS in r}
     S = {}
     for d in R:
         if (RES / f"ssf_{d}.json").exists():
@@ -574,6 +623,7 @@ def main():
     C = {d: r for d in DATA if (r := load("check", d))}
     H = {d: r for d in DATA if (r := load("hidden", d))}
     L = {d: r for d in LONG if (r := load("long", d))}
+    E = {d: {OURS: r[OURS], **e} for stage, src in (("final", R), ("long", L)) for d, r in src.items() if (e := load(f"ecbrs_{stage}", d))}
     out = ["# Results summary", "", "Generated by `python code/report.py`. Percent, mean ± sample std over seeds. "
            "Bold = best among methods that see the tasks one after another.", ""]
     out += ["## Scoreboard against the ten baselines", "", scoreboard(R), ""]
@@ -591,7 +641,7 @@ def main():
     (TAB / "per_task.tex").write_text(per_task(R) + "\n")
     (TAB / "per_task_iot.tex").write_text(per_task(R, iot=True) + "\n")
     knows = all("known" in r for d in R for m in (*BASELINES, FIXED, OURS) for r in R[d][m])
-    (TAB / "numbers.tex").write_text(macros(R, U, A, S, Q, side_macros() | (knowledge_macros(R, C, H, L) if knows else {})) + "\n")
+    (TAB / "numbers.tex").write_text(macros(R, U, A, S, Q, side_macros() | (knowledge_macros(R, C, H, L) if knows else {}) | (added_macros(E) if E else {})) + "\n")
     extra = {"references": ("Boosted trees and SSF ((−)/(+): significantly worse/better than ours)", references, (R, S))}
     if knows:
         extra["self_knowledge"] = ("What the detectors know about their own recall on older families", self_knowledge, (R, C))
@@ -601,6 +651,8 @@ def main():
         (TAB / "beliefs.tex").write_text(belief_figure(H) + "\n")
     if L:
         extra["long"] = ("Long streams, one attack type per task", long_stream, (L,))
+    if E:
+        extra["ecbrs"] = ("ECBRS, a published method for intrusion detection (added later, not among the ten baselines)", added, (E,))
     if Q:
         extra["budget"] = ("Optional alarm-budget mode", budget, (Q,))
     if all("r1" in r for d in R for v in R[d].values() for r in v):
